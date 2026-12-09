@@ -77,7 +77,7 @@ Processes and Docker containers are machine-local. A new chat or reboot should r
 
 - Added the [community and assistant backend](backend/src/main/java/com/aibuddy/lms/community/), [V13](backend/src/main/resources/db/migration/V13__course_community_and_help.sql), and teacher/student [community UI](frontend/src/courses/CommunityPages.tsx). General Help can be used without course selection; an unsatisfied learner chooses a current course and consents before the question, answer and note go to its active assigned teachers. All intended recipients receive an in-app notice; retry does not duplicate the handoff.
 - Verified 15 backend integration tests, 8 frontend tests, lint/typecheck/build, and the consent flow at both desktop viewports. The local app is running with V13. No payment or external provider was enabled. See [Phase 7 evidence](docs/build/PHASE_7_COMMUNITY.md).
-- Configured origin to [AI-BUDDY](https://github.com/Sanskar-dwivedi325/AI-BUDDY). The source snapshot includes required artwork and this tracker; local environment, credentials, reference PDFs, generated binaries and test output are excluded. Use Git history and origin status to confirm publication.
+- Configured origin and pushed [source commit a642b91](https://github.com/Sanskar-dwivedi325/AI-BUDDY/commit/a642b91c5e298e94163ba3e62ff0954ca5a20252) to `main`. Verified GitHub returned the matching commit. The staged scan covered 119 paths; local environment, credentials, reference PDFs, generated binaries and test output were excluded. Hosted CI has not been verified.
 - Next authorized action: review the local Phase 7 workflows or address review findings. Do not start Phase 8, enable payments, or deploy without separate approval.
 
 ### 2026-12-09 — Phase 7 approved (no payments)
