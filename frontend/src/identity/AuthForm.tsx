@@ -1,0 +1,76 @@
+import { useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { ApiError } from './api';
+
+type Props = {
+  children?: ReactNode;
+  label: string;
+  onSubmit: (fields: FormData) => Promise<string | void>;
+};
+
+export function AuthForm({ children, label, onSubmit }: Props) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const message = await onSubmit(fields);
+      if (message) setSuccess(message);
+    } catch (failure) {
+      setError(failure instanceof ApiError || failure instanceof InputError
+        ? failure.message : 'The service is unavailable. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void submit(event)} aria-busy={busy}>
+      <fieldset disabled={busy}>
+        {children}
+        <button type="submit">{busy ? 'Please wait…' : label}</button>
+      </fieldset>
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <p role="status" className="form-status">{success}</p>
+    </form>
+  );
+}
+
+class InputError extends Error {}
+
+export function confirmedPassword(fields: FormData): string {
+  const password = String(fields.get('password') ?? '');
+  if (password !== fields.get('confirm')) throw new InputError('The passwords do not match.');
+  if (Array.from(password).length < 12 || new TextEncoder().encode(password).length > 72) {
+    throw new InputError('Use at least 12 characters and no more than 72 UTF-8 bytes.');
+  }
+  return password;
+}
+
+export function NameField() {
+  return <label>Full name<input name="name" autoComplete="name" maxLength={120} required /></label>;
+}
+
+export function EmailField({ initial = '' }: { initial?: string }) {
+  return <label>Email address<input name="email" type="email" autoComplete="email" defaultValue={initial}
+    maxLength={254} required /></label>;
+}
+
+export function PasswordFields({ firstLabel = 'Password' }: { firstLabel?: string }) {
+  return (
+    <>
+      <label>{firstLabel}<input name="password" type="password" autoComplete="new-password" minLength={12}
+        maxLength={72} placeholder="At least 12 characters" aria-describedby="password-hint" required /></label>
+      <small id="password-hint">At least 12 characters.</small>
+      <label>Confirm password<input name="confirm" type="password" autoComplete="new-password"
+        maxLength={72} placeholder="Re-enter password" required /></label>
+    </>
+  );
+}

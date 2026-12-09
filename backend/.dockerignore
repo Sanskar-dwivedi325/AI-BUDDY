@@ -1,0 +1,4 @@
+**
+!Dockerfile.media-worker
+!target/
+!target/lms-0.1.0-SNAPSHOT.jar

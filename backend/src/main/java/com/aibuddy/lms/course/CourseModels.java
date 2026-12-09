@@ -1,0 +1,37 @@
+package com.aibuddy.lms.course;
+
+import java.time.Instant;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+final class CourseModels {
+    private CourseModels() {}
+
+    enum State { DRAFT, PUBLISHED, ARCHIVED }
+    enum EditableState { DRAFT, PUBLISHED }
+    enum Cover { LEARNING, CODE, DATABASE }
+    enum Scope { PUBLIC, STUDENT, TEACHER, ADMIN }
+
+    record Course(long id, String code, String title, String description, String category,
+                  Cover cover, State status, boolean enrollmentOpen, long version,
+                  Long enrolledCount, boolean enrolled) {}
+
+    record Input(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_-]{1,23}") String code,
+                 @NotBlank @Size(max = 160) String title,
+                 @NotBlank @Size(max = 4000) String description,
+                 @NotBlank @Size(max = 80) String category,
+                 @NotNull Cover cover, @NotNull EditableState status, @NotNull Boolean enrollmentOpen) {}
+
+    record Person(long id, String name, String email, String status, long courseCount) {}
+    record Assignment(long id, String name, String status, boolean assigned) {}
+    record Enrollment(long courseId, String courseTitle, long studentId, String studentName,
+                      Instant enrolledAt, String status) {}
+    record Activity(String action, String courseTitle, Instant occurredAt) {}
+    record UpcomingLecture(long courseId, String courseTitle, String title, Instant beginsAt, int durationMinutes) {}
+    record Dashboard(long courses, Long students, Long teachers, java.util.List<Course> recentCourses,
+                     java.util.List<Person> recentTeachers, java.util.List<Activity> activity,
+                     UpcomingLecture upcomingLecture) {}
+}

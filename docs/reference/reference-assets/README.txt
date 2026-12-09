@@ -1,0 +1,1 @@
+These raster crops are visual references extracted from the approved UI. Replace the logo with the official production asset and verify image rights and quality before launch. The mock course illustrations are examples, not required live course data.

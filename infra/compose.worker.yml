@@ -1,0 +1,28 @@
+services:
+  media-worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.media-worker
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:?Set MYSQL_DATABASE}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:?Set MYSQL_USER}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      AI_BUDDY_MEDIA_ENDPOINT: http://storage:8333
+      AI_BUDDY_MEDIA_BUCKET: ai-buddy-private
+      AI_BUDDY_MEDIA_ACCESS_KEY: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID}
+      AI_BUDDY_MEDIA_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY}
+      AI_BUDDY_ZOOM_ACCOUNT_ID: ${AI_BUDDY_ZOOM_ACCOUNT_ID:-}
+      AI_BUDDY_ZOOM_CLIENT_ID: ${AI_BUDDY_ZOOM_CLIENT_ID:-}
+      AI_BUDDY_ZOOM_CLIENT_SECRET: ${AI_BUDDY_ZOOM_CLIENT_SECRET:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+    mem_limit: 2g
+    cpus: "2.0"
+    volumes:
+      - clam-data:/var/lib/clamav
+
+volumes:
+  clam-data:

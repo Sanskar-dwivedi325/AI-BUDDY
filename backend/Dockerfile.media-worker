@@ -1,0 +1,9 @@
+FROM eclipse-temurin:21-jre-noble
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg clamav clamav-freshclam \
+    && rm -rf /var/lib/apt/lists/* \
+    && chown -R clamav:clamav /var/lib/clamav
+WORKDIR /app
+COPY target/lms-0.1.0-SNAPSHOT.jar /app/worker.jar
+USER clamav
+ENV SPRING_MAIN_WEB_APPLICATION_TYPE=none SPRING_PROFILES_ACTIVE=media-worker
+CMD ["sh", "-ec", "freshclam --stdout; exec java -jar /app/worker.jar"]

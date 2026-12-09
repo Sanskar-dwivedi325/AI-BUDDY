@@ -1,0 +1,338 @@
+package com.aibuddy.lms.course;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.util.List;
+import java.util.Locale;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import static com.aibuddy.lms.course.CourseModels.*;
+
+@Service
+public class CourseService {
+    private static final int PAGE_SIZE = 24;
+    private static final String ACTIVE_ENROLLMENT = """
+            EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = c.id AND e.student_id = :actor
+                    AND e.revoked_at IS NULL)
+            """;
+    private static final String ASSIGNED = """
+            EXISTS (SELECT 1 FROM teacher_courses t WHERE t.course_id = c.id AND t.teacher_id = :actor
+                    AND t.revoked_at IS NULL)
+            """;
+    private static final String STUDENT_COUNT = """
+            (SELECT COUNT(*) FROM enrollments e JOIN users u ON u.id = e.student_id
+              WHERE e.course_id = c.id AND e.revoked_at IS NULL AND u.status = 'ACTIVE')
+            """;
+    private final JdbcClient db;
+
+    public CourseService(JdbcClient db) {
+        this.db = db;
+    }
+
+    List<Course> list(Scope scope, Long actor, long before, String query) {
+        return list(scope, actor, before, query, PAGE_SIZE);
+    }
+
+    private List<Course> list(Scope scope, Long actor, long before, String query, int limit) {
+        return courses(scope, actor, """
+                AND (:before = 0 OR c.id < :before)
+                AND (:query = '' OR LOCATE(:query, CONCAT_WS(' ', c.code, c.title, c.category)) > 0)
+                ORDER BY c.id DESC LIMIT :limit
+                """).param("before", before).param("query", query.strip()).param("limit", limit)
+                .query(CourseService::course).list();
+    }
+
+    Course detail(Scope scope, Long actor, long id) {
+        return courses(scope, actor, "AND c.id = :id").param("id", id)
+                .query(CourseService::course).optional().orElseThrow(CourseService::notFound);
+    }
+
+    private JdbcClient.StatementSpec courses(Scope scope, Long actor, String suffix) {
+        String rule = switch (scope) {
+            case PUBLIC -> "c.status = 'PUBLISHED'";
+            case STUDENT -> "c.status = 'PUBLISHED' AND " + ACTIVE_ENROLLMENT;
+            case TEACHER -> "c.status <> 'ARCHIVED' AND " + ASSIGNED;
+            case ADMIN -> "1 = 1";
+        };
+        String count = scope == Scope.TEACHER || scope == Scope.ADMIN ? STUDENT_COUNT : "NULL";
+        String enrolled = actor != null && (scope == Scope.PUBLIC || scope == Scope.STUDENT)
+                ? ACTIVE_ENROLLMENT : "FALSE";
+        var spec = db.sql("SELECT c.*, " + count + " AS enrolled_count, " + enrolled
+                + " AS enrolled FROM courses c WHERE " + rule + " " + suffix);
+        if (scope == Scope.STUDENT || scope == Scope.TEACHER || (scope == Scope.PUBLIC && actor != null)) {
+            spec.param("actor", actor);
+        }
+        return spec;
+    }
+
+    private static Course course(ResultSet row, int index) throws SQLException {
+        return new Course(row.getLong("id"), row.getString("code"), row.getString("title"),
+                row.getString("description"), row.getString("category"), Cover.valueOf(row.getString("cover")),
+                State.valueOf(row.getString("status")), row.getBoolean("enrollment_open"), row.getLong("version"),
+                row.getObject("enrolled_count", Long.class), row.getBoolean("enrolled"));
+    }
+
+    @Transactional
+    public Course create(long actor, Input input) {
+        var key = new GeneratedKeyHolder();
+        try {
+            fields(db.sql("""
+                    INSERT INTO courses (code, title, description, category, cover, status, enrollment_open)
+                    VALUES (:code, :title, :description, :category, :cover, :status, :open)
+                    """), input).update(key, "id");
+        } catch (DuplicateKeyException ex) {
+            throw conflict("A course already uses this code.");
+        }
+        long id = key.getKey().longValue();
+        audit(id, actor, null, "COURSE_CREATED");
+        return detail(Scope.ADMIN, actor, id);
+    }
+
+    @Transactional
+    public Course edit(long actor, long id, long version, Input input) {
+        State previous = lockCourse(id);
+        if (previous == State.ARCHIVED) throw conflict("Archived courses cannot be edited.");
+        if (previous == State.PUBLISHED && input.status() == EditableState.DRAFT) {
+            throw conflict("A published course cannot return to draft. Close enrollment or archive it instead.");
+        }
+        try {
+            int changed = fields(db.sql("""
+                    UPDATE courses SET code = :code, title = :title, description = :description, category = :category,
+                        cover = :cover, status = :status, enrollment_open = :open, version = version + 1
+                    WHERE id = :id AND version = :version
+                    """), input).param("id", id).param("version", version).update();
+            if (changed == 0) throw conflict("This course has changed. Reload it before editing.");
+        } catch (DuplicateKeyException ex) {
+            throw conflict("A course already uses this code.");
+        }
+        audit(id, actor, null, "COURSE_UPDATED");
+        return detail(Scope.ADMIN, actor, id);
+    }
+
+    @Transactional
+    public void archive(long actor, long id) {
+        if (lockCourse(id) == State.ARCHIVED) return;
+        db.sql("UPDATE courses SET status = 'ARCHIVED', enrollment_open = FALSE, version = version + 1 WHERE id = ?")
+                .param(id).update();
+        audit(id, actor, null, "COURSE_ARCHIVED");
+    }
+
+    @Transactional
+    public void assign(long actor, long courseId, long teacherId, boolean enabled) {
+        if (lockCourse(courseId) == State.ARCHIVED) throw conflict("This course is archived.");
+        if (enabled) {
+            requireAccount(teacherId, "TEACHER", true);
+            if (db.sql("""
+                    SELECT EXISTS(SELECT 1 FROM teacher_courses
+                        WHERE course_id = ? AND teacher_id = ? AND revoked_at IS NULL)
+                    """).params(courseId, teacherId).query(Boolean.class).single()) return;
+            db.sql("""
+                    INSERT INTO teacher_courses (course_id, teacher_id) VALUES (?, ?)
+                    ON DUPLICATE KEY UPDATE revoked_at = NULL, assigned_at = CURRENT_TIMESTAMP(6)
+                    """).params(courseId, teacherId).update();
+        } else if (db.sql("""
+                UPDATE teacher_courses SET revoked_at = CURRENT_TIMESTAMP(6)
+                WHERE course_id = ? AND teacher_id = ? AND revoked_at IS NULL
+                """).params(courseId, teacherId).update() == 0) {
+            return;
+        }
+        audit(courseId, actor, teacherId, enabled ? "TEACHER_ASSIGNED" : "TEACHER_REVOKED");
+    }
+
+    @Transactional
+    public Course enroll(long student, long courseId) {
+        if (lockCourse(courseId) != State.PUBLISHED) throw notFound();
+        requireAccount(student, "STUDENT", false);
+        var relationship = db.sql("""
+                SELECT revoked_at IS NULL FROM enrollments WHERE course_id = ? AND student_id = ?
+                """).params(courseId, student).query(Boolean.class).optional();
+        if (relationship.isPresent()) {
+            if (!relationship.get()) throw conflict("This enrollment was revoked. Contact your administrator.");
+            return detail(Scope.STUDENT, student, courseId);
+        }
+        boolean open = db.sql("SELECT enrollment_open FROM courses WHERE id = ?")
+                .param(courseId).query(Boolean.class).single();
+        if (!open) throw conflict("Enrollment is closed for this course.");
+        db.sql("INSERT INTO enrollments (course_id, student_id) VALUES (?, ?)")
+                .params(courseId, student).update();
+        audit(courseId, student, student, "STUDENT_ENROLLED");
+        return detail(Scope.STUDENT, student, courseId);
+    }
+
+    @Transactional
+    public void setEnrollment(long actor, long courseId, long studentId, boolean active) {
+        State state = lockCourse(courseId);
+        if (active) {
+            if (state != State.PUBLISHED) throw conflict("Only published courses allow active enrollment.");
+            requireAccount(studentId, "STUDENT", false);
+        }
+        int found = db.sql("SELECT COUNT(*) FROM enrollments WHERE course_id = ? AND student_id = ?")
+                .params(courseId, studentId).query(Integer.class).single();
+        if (found == 0) throw notFound();
+        String update = active ? "SET revoked_at = NULL WHERE revoked_at IS NOT NULL"
+                : "SET revoked_at = CURRENT_TIMESTAMP(6) WHERE revoked_at IS NULL";
+        if (db.sql("UPDATE enrollments " + update + " AND course_id = ? AND student_id = ?")
+                .params(courseId, studentId).update() == 1) {
+            audit(courseId, actor, studentId, active ? "ENROLLMENT_RESTORED" : "ENROLLMENT_REVOKED");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<Assignment> assignments(long courseId, long after) {
+        detail(Scope.ADMIN, null, courseId);
+        return db.sql("""
+                SELECT u.id,u.full_name,u.status,t.teacher_id IS NOT NULL AND t.revoked_at IS NULL AS assigned
+                FROM users u LEFT JOIN teacher_courses t ON t.teacher_id = u.id AND t.course_id = ?
+                WHERE u.role = 'TEACHER' AND u.id > ? AND (u.status <> 'DISABLED' OR t.revoked_at IS NULL
+                AND t.teacher_id IS NOT NULL) ORDER BY u.id LIMIT 24
+                """).params(courseId, after).query((row, index) -> new Assignment(
+                        row.getLong("id"), row.getString("full_name"), row.getString("status"),
+                        row.getBoolean("assigned"))).list();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Person> roster(long teacher, long courseId, long after) {
+        detail(Scope.TEACHER, teacher, courseId);
+        return db.sql("""
+                SELECT u.id,u.full_name,u.email,u.status,0 AS course_count
+                FROM enrollments e JOIN users u ON u.id = e.student_id
+                WHERE e.course_id = ? AND e.revoked_at IS NULL AND u.status = 'ACTIVE' AND u.id > ?
+                ORDER BY u.id LIMIT 24
+                """).params(courseId, after).query(CourseService::person).list();
+    }
+
+    List<Enrollment> enrollments() {
+        return enrollmentList(null);
+    }
+
+    List<Enrollment> enrollmentList(Long studentId) {
+        return db.sql("""
+                SELECT e.course_id,c.title,e.student_id,u.full_name,e.enrolled_at,
+                    CASE WHEN e.revoked_at IS NOT NULL THEN 'REVOKED' WHEN c.status = 'ARCHIVED' THEN 'ARCHIVED'
+                         WHEN u.status <> 'ACTIVE' THEN 'ACCOUNT_DISABLED' ELSE 'ACTIVE' END AS state
+                FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN users u ON u.id = e.student_id
+                WHERE (:student IS NULL OR e.student_id = :student)
+                ORDER BY e.enrolled_at DESC, e.course_id DESC, e.student_id DESC LIMIT 50
+                """).param("student", studentId, Types.BIGINT).query((row, index) -> new Enrollment(
+                        row.getLong("course_id"), row.getString("title"), row.getLong("student_id"),
+                        row.getString("full_name"), row.getTimestamp("enrolled_at").toInstant(),
+                        row.getString("state"))).list();
+    }
+
+    List<Person> students(long after) {
+        return db.sql("""
+                SELECT u.id,u.full_name,u.email,u.status,(SELECT COUNT(*) FROM enrollments e
+                JOIN courses c ON c.id = e.course_id AND c.status = 'PUBLISHED'
+                WHERE e.student_id = u.id AND e.revoked_at IS NULL) AS course_count
+                FROM users u WHERE u.role = 'STUDENT' AND u.id > ? ORDER BY u.id LIMIT 24
+                """).param(after).query(CourseService::person).list();
+    }
+
+    Person person(long id, String role) {
+        return db.sql("""
+                SELECT u.id,u.full_name,u.email,u.status,0 AS course_count FROM users u WHERE u.id = ? AND u.role = ?
+                """).params(id, role).query(CourseService::person).optional().orElseThrow(CourseService::notFound);
+    }
+
+    @Transactional(readOnly = true)
+    public Dashboard dashboard(Scope scope, long actor) {
+        var sample = list(scope, actor, 0, "", 3);
+        return switch (scope) {
+            case STUDENT -> new Dashboard(count("""
+                    SELECT COUNT(*) FROM enrollments e JOIN courses c ON c.id=e.course_id
+                    WHERE e.student_id=? AND e.revoked_at IS NULL AND c.status='PUBLISHED'
+                    """, actor), null, null, sample, List.of(), List.of(), nextStudentLecture(actor));
+            case TEACHER -> new Dashboard(count("""
+                    SELECT COUNT(*) FROM teacher_courses t JOIN courses c ON c.id=t.course_id
+                    WHERE t.teacher_id=? AND t.revoked_at IS NULL AND c.status<>'ARCHIVED'
+                    """, actor), count("""
+                    SELECT COUNT(DISTINCT e.student_id) FROM teacher_courses t
+                    JOIN courses c ON c.id=t.course_id AND c.status<>'ARCHIVED'
+                    JOIN enrollments e ON e.course_id=c.id AND e.revoked_at IS NULL
+                    JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
+                    WHERE t.teacher_id=? AND t.revoked_at IS NULL
+                    """, actor), null, sample, List.of(), List.of(), null);
+            case ADMIN -> new Dashboard(count("SELECT COUNT(*) FROM courses WHERE status <> 'ARCHIVED'"),
+                    count("SELECT COUNT(*) FROM users WHERE role='STUDENT' AND status='ACTIVE'"),
+                    count("SELECT COUNT(*) FROM users WHERE role='TEACHER' AND status='ACTIVE'"),
+                    sample, db.sql("""
+                        SELECT u.id,u.full_name,NULL AS email,u.status,(SELECT COUNT(*) FROM teacher_courses t
+                            JOIN courses c ON c.id=t.course_id AND c.status<>'ARCHIVED'
+                            WHERE t.teacher_id=u.id AND t.revoked_at IS NULL) AS course_count
+                        FROM users u WHERE u.role='TEACHER' AND u.status<>'DISABLED' ORDER BY u.id DESC LIMIT 3
+                        """).query(CourseService::person).list(),
+                    db.sql("""
+                            SELECT a.action, c.title, a.occurred_at FROM course_activity a
+                            JOIN courses c ON c.id=a.course_id ORDER BY a.id DESC LIMIT 4
+                            """).query((row, index) -> new Activity(row.getString("action"), row.getString("title"),
+                            row.getTimestamp("occurred_at").toInstant())).list(), null);
+            case PUBLIC -> throw new IllegalArgumentException("No public dashboard.");
+        };
+    }
+
+    private UpcomingLecture nextStudentLecture(long student) {
+        return db.sql("""
+                SELECT l.course_id,c.title AS course_title,l.title,l.begins_at,l.duration_minutes
+                FROM enrollments e
+                JOIN courses c ON c.id=e.course_id AND c.status='PUBLISHED'
+                JOIN live_lectures l ON l.course_id=c.id
+                WHERE e.student_id=? AND e.revoked_at IS NULL
+                  AND l.status IN ('SCHEDULED','ACTIVE')
+                  AND TIMESTAMPADD(MINUTE,l.duration_minutes,l.begins_at)>CURRENT_TIMESTAMP(6)
+                ORDER BY l.begins_at,l.id LIMIT 1
+                """).param(student).query((row,index)->new UpcomingLecture(row.getLong("course_id"),
+                row.getString("course_title"),row.getString("title"),row.getTimestamp("begins_at").toInstant(),
+                row.getInt("duration_minutes"))).optional().orElse(null);
+    }
+
+    private static Person person(ResultSet row, int index) throws SQLException {
+        return new Person(row.getLong("id"), row.getString("full_name"), row.getString("email"),
+                row.getString("status"), row.getLong("course_count"));
+    }
+
+    private long count(String query, Object... params) {
+        return db.sql(query).params(params).query(Long.class).single();
+    }
+
+    private State lockCourse(long id) {
+        return db.sql("SELECT status FROM courses WHERE id = ? FOR UPDATE").param(id)
+                .query(String.class).optional().map(State::valueOf).orElseThrow(CourseService::notFound);
+    }
+
+    private void requireAccount(long id, String role, boolean allowPending) {
+        String status = db.sql("SELECT status FROM users WHERE id = ? AND role = ? FOR SHARE").params(id, role)
+                .query(String.class).optional().orElseThrow(CourseService::notFound);
+        if (!status.equals("ACTIVE") && !(allowPending && status.equals("PENDING"))) {
+            throw conflict("This account is not eligible for the operation.");
+        }
+    }
+
+    private static JdbcClient.StatementSpec fields(JdbcClient.StatementSpec sql, Input input) {
+        return sql.param("code", input.code().toUpperCase(Locale.ROOT)).param("title", input.title().strip())
+                .param("description", input.description().strip()).param("category", input.category().strip())
+                .param("cover", input.cover().name()).param("status", input.status().name())
+                .param("open", input.enrollmentOpen());
+    }
+
+    private void audit(long course, long actor, Long subject, String action) {
+        db.sql("INSERT INTO course_activity (course_id, actor_id, subject_id, action) VALUES (:c, :a, :s, :action)")
+                .param("c", course).param("a", actor).param("s", subject, Types.BIGINT).param("action", action)
+                .update();
+    }
+
+    private static ResponseStatusException notFound() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Course or account not found.");
+    }
+
+    private static ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
+    }
+}

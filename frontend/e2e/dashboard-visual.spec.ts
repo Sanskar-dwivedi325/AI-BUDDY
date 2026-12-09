@@ -1,0 +1,54 @@
+import { expect, test } from '@playwright/test';
+
+const mockCourses = [
+  { id: 701, code: 'CS204', title: 'Machine Learning Foundations', category: 'Data science', cover: 'LEARNING' },
+  { id: 702, code: 'CS101', title: 'Python Programming', category: 'Programming', cover: 'CODE' },
+  { id: 703, code: 'CS208', title: 'Database Systems', category: 'Databases', cover: 'DATABASE' },
+];
+
+const roles = [
+  { role: 'student', name: 'Aarav Sharma', title: 'Welcome back, Aarav', page: 12 },
+  { role: 'teacher', name: 'Meera Shah', title: 'Your teaching day', page: 48 },
+  { role: 'admin', name: 'Administrator', title: 'Platform overview', page: 90 },
+];
+
+test('signed-in account security uses workspace navigation without a sign-in link', async ({ page }) => {
+  await page.route('**/api/v1/auth/me', (route) => route.fulfill({ json: {
+    id: 7, name: 'Aarav Sharma', email: 'fixture@example.invalid', role: 'STUDENT', status: 'ACTIVE',
+  } }));
+  await page.goto('/account/security');
+  await expect(page.getByRole('heading', { name: 'Account security' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Update password' })).toBeVisible();
+});
+
+for (const fixture of roles) {
+  test(`captures the ${fixture.role} dashboard at both approved viewports`, async ({ page }, info) => {
+    // Only visual baselines use fixed data. Course authorization is exercised with real MySQL in integration tests.
+    await page.route(`**/api/v1/${fixture.role}/session`, (route) => route.fulfill({ json: {
+      id: 7, name: fixture.name, email: 'fixture@example.invalid', role: fixture.role.toUpperCase(), status: 'ACTIVE',
+    } }));
+    await page.route(`**/api/v1/${fixture.role}/dashboard`, (route) => route.fulfill({ json: {
+      courses: 3, students: 88, teachers: 12,
+      recentCourses: mockCourses.map((course) => ({ ...course, status: 'PUBLISHED', enrollmentOpen: true,
+        enrolled: fixture.role === 'student', enrolledCount: fixture.role === 'student' ? null : 24 })),
+      recentTeachers: [
+        { id: 201, name: 'Meera Shah', status: 'ACTIVE', courseCount: 3 },
+        { id: 202, name: 'Arjun Rao', status: 'ACTIVE', courseCount: 2 },
+        { id: 203, name: 'Neha Kapoor', status: 'PENDING', courseCount: 1 },
+      ],
+      activity: [{ action: 'TEACHER_ASSIGNED', courseTitle: 'Machine Learning Foundations', occurredAt: '2026-12-09T08:00:00Z' }],
+    } }));
+    for (const [width, height] of [[1600, 1000], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(`/${fixture.role}`);
+      await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'AI Buddy' })).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`page-${fixture.page}-${width}x${height}.png`) });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+}

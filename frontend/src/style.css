@@ -1,0 +1,226 @@
+:root {
+  font: 1rem/1.5 system-ui, sans-serif;
+  color: #202329;
+  background: #faf8f8;
+}
+
+body {
+  margin: 0;
+}
+
+.foundation {
+  max-width: 36rem;
+  margin: 10vh auto 0;
+  padding: 0 1.5rem;
+}
+
+button {
+  padding: 0.6rem 1rem;
+  border: 0;
+  border-radius: 0.5rem;
+  font: inherit;
+  color: #fff;
+  background: #a80f42;
+}
+
+button:focus-visible {
+  outline: 2px solid #861238;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: 0.7;
+}
+
+a {
+  color: #861238;
+  font-weight: 600;
+  text-underline-offset: 0.2em;
+}
+
+:where(a, input):focus-visible {
+  outline: 2px solid #861238;
+  outline-offset: 3px;
+}
+
+.identity-header {
+  min-height: 4.75rem;
+  padding: 0.65rem clamp(1rem, 2.6vw, 3rem);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid #e5dce0;
+  background: #fff;
+}
+
+.identity-header img {
+  width: clamp(9rem, 14vw, 13rem);
+  display: block;
+}
+
+.identity-page {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(1.5rem, 3.4vw, 3.5rem);
+  margin: clamp(1.5rem, 3vh, 3rem) auto;
+  max-width: 93rem;
+  padding: 0 clamp(1.25rem, 3.3vw, 4rem);
+}
+
+.identity-page.centered {
+  display: block;
+  max-width: 42rem;
+}
+
+.identity-aside, .identity-card {
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 4vw, 3rem);
+}
+
+.identity-aside {
+  background: #f6e8ed;
+  min-height: min(43rem, 72vh);
+  box-sizing: border-box;
+}
+
+.aside-logo {
+  width: min(13rem, 100%);
+  display: block;
+  margin-bottom: clamp(1.5rem, 4vh, 3rem);
+}
+
+.aside-copy {
+  font-size: clamp(1.125rem, 1.75vw, 1.75rem);
+  color: #56515a;
+}
+
+.aside-illustration {
+  display: block;
+  width: 100%;
+  max-width: 32rem;
+  max-height: 23rem;
+  object-fit: contain;
+  margin: 1.5rem auto 0;
+  border-radius: 0.75rem;
+}
+
+.aside-title, h1 {
+  font-size: clamp(1.7rem, 2.6vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0 0 0.75rem;
+}
+
+.aside-title {
+  font-size: clamp(1.75rem, 3.15vw, 3rem);
+}
+
+.identity-card {
+  background: #fff;
+  border: 1px solid #e5dce0;
+}
+
+.identity-page:not(.centered) .identity-card {
+  margin: 1rem 0;
+}
+
+.intro {
+  color: #56515a;
+  font-size: 1.15rem;
+  margin: 0 0 clamp(1.4rem, 3.5vh, 2.5rem);
+}
+
+fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+label:not(.checkbox) {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+}
+
+input:not([type='checkbox']) {
+  border: 1px solid #a69da2;
+  border-radius: 0.5rem;
+  font: inherit;
+  font-weight: 400;
+  padding: 0.65rem 0.75rem;
+  min-width: 0;
+}
+
+.checkbox {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+#password-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.form-links {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.9rem 0;
+}
+
+.form-status:empty {
+  margin: 0;
+}
+
+.identity-page:not(.centered) button[type='submit'] {
+  width: 100%;
+  text-align: left;
+  font-weight: 650;
+}
+
+.form-error {
+  color: #861238;
+}
+
+.button-outline {
+  display: inline-block;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #a80f42;
+  border-radius: 0.5rem;
+  color: #861238;
+  background: #fff;
+  text-decoration: none;
+}
+
+.teacher-list {
+  list-style: none;
+  padding: 0;
+}
+
+.teacher-list li {
+  padding: 1rem 0;
+  border-top: 1px solid #e5dce0;
+  overflow-wrap: anywhere;
+}
+
+.teacher-list form {
+  margin: 0.5rem 0;
+}
+
+@media (max-width: 720px) {
+  .identity-page {
+    grid-template-columns: 1fr;
+  }
+
+  .identity-aside {
+    display: none;
+  }
+}

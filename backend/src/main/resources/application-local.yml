@@ -1,0 +1,35 @@
+spring:
+  rabbitmq:
+    host: 127.0.0.1
+    port: ${RABBITMQ_PORT:5673}
+    username: ${RABBITMQ_DEFAULT_USER:}
+    password: ${RABBITMQ_DEFAULT_PASS:}
+  data:
+    redis:
+      host: 127.0.0.1
+      port: ${REDIS_PORT:6380}
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:mysql://127.0.0.1:${MYSQL_PORT:3307}/${MYSQL_DATABASE}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=DISABLED&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+  mail:
+    host: 127.0.0.1
+    port: ${MAILPIT_SMTP_PORT:1025}
+server:
+  address: 127.0.0.1
+  servlet:
+    session:
+      cookie:
+        secure: false
+ai-buddy:
+  media:
+    endpoint: http://127.0.0.1:${S3_PORT:8333}
+    bucket: ai-buddy-private
+    access-key: ${AWS_ACCESS_KEY_ID:}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:}
+    create-local-bucket: true
+  identity:
+    web-origin: ${AI_BUDDY_WEB_ORIGIN:http://127.0.0.1:5173}
+    from: ${AI_BUDDY_MAIL_FROM:ai-buddy@example.invalid}

@@ -1,0 +1,173 @@
+package com.aibuddy.lms.assessment;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.identity.IdentitySecurity.SessionIdentity;
+
+@RestController
+@RequestMapping("/api/v1")
+class AssessmentController {
+    private static final String T = "/teacher/courses/{course}";
+    private static final String S = "/student/courses/{course}";
+    record Edit(@NotNull @Min(0) Long version, @NotNull @Valid QuizService.Draft quiz) {}
+
+    private final QuizService quizzes;
+    private final AssignmentService work;
+    private final JdbcClient db;
+    private final CourseAccess access;
+
+    AssessmentController(QuizService quizzes, AssignmentService work, JdbcClient db, CourseAccess access) {
+        this.quizzes=quizzes;
+        this.work=work;
+        this.db=db;
+        this.access=access;
+    }
+
+    @GetMapping(T + "/quizzes")
+    List<QuizService.Summary> teacherQuizzes(@PathVariable long course, @AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.list(course,actor.id(),true);
+    }
+
+    @GetMapping(S + "/quizzes")
+    List<QuizService.Summary> studentQuizzes(@PathVariable long course, @AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.list(course,actor.id(),false);
+    }
+
+    @PostMapping(T + "/quizzes")
+    QuizService.Summary createQuiz(@PathVariable long course, @AuthenticationPrincipal SessionIdentity actor,
+                                   @Valid @RequestBody QuizService.Draft input) {
+        return quizzes.create(course,actor.id(),input);
+    }
+
+    @GetMapping(T + "/quizzes/{id}")
+    QuizService.Editor editor(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.editor(course,id,actor.id());
+    }
+
+    @PutMapping(T + "/quizzes/{id}")
+    QuizService.Summary edit(@PathVariable long course,@PathVariable long id,
+                             @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestBody Edit input) {
+        return quizzes.edit(course,id,actor.id(),input.version(),input.quiz());
+    }
+
+    @PostMapping(T + "/quizzes/{id}/publish")
+    QuizService.Summary publishQuiz(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.publish(course,id,actor.id());
+    }
+
+    @PostMapping(S + "/quizzes/{id}/attempts")
+    QuizService.Attempt start(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.start(course,id,actor.id());
+    }
+
+    @GetMapping(S + "/attempts/{id}")
+    QuizService.Attempt readAttempt(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.attempt(course,id,actor.id(),null,false);
+    }
+
+    @PutMapping(S + "/attempts/{id}/answers")
+    QuizService.Attempt save(@PathVariable long course,@PathVariable long id,
+                             @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestBody QuizService.Answer input) {
+        return quizzes.attempt(course,id,actor.id(),input,false);
+    }
+
+    @PostMapping(S + "/attempts/{id}/submit")
+    QuizService.Attempt submitQuiz(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.attempt(course,id,actor.id(),null,true);
+    }
+
+    @GetMapping(T + "/assignments")
+    List<AssignmentService.Assignment> teacherWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
+        return work.list(course,actor.id(),true);
+    }
+
+    @GetMapping(S + "/assignments")
+    List<AssignmentService.Assignment> studentWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
+        return work.list(course,actor.id(),false);
+    }
+
+    @PostMapping(T + "/assignments")
+    AssignmentService.Assignment createWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
+                                            @Valid @RequestBody AssignmentService.Draft input) {
+        return work.create(course,actor.id(),input);
+    }
+
+    @PostMapping(T + "/assignments/{id}/publish")
+    AssignmentService.Assignment publishWork(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        return work.publish(course,id,actor.id());
+    }
+
+    @PostMapping(value=S + "/assignments/{id}/submissions",consumes="multipart/form-data")
+    List<AssignmentService.Submission> submitWork(@PathVariable long course,@PathVariable long id,
+                                                  @AuthenticationPrincipal SessionIdentity actor,
+                                                  @RequestParam MultipartFile file) throws IOException {
+        String name = file.getOriginalFilename();
+        if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a PDF file.");
+        }
+        return work.submit(course,id,actor.id(),file.getBytes());
+    }
+
+    @GetMapping(T + "/assignments/{id}/submissions")
+    List<AssignmentService.Submission> teacherSubmissions(@PathVariable long course,@PathVariable long id,
+                                                           @AuthenticationPrincipal SessionIdentity actor) {
+        return work.submissions(course,id,actor.id(),true);
+    }
+
+    @GetMapping(S + "/assignments/{id}/submissions")
+    List<AssignmentService.Submission> ownSubmissions(@PathVariable long course,@PathVariable long id,
+                                                       @AuthenticationPrincipal SessionIdentity actor) {
+        return work.submissions(course,id,actor.id(),false);
+    }
+
+    @GetMapping(T + "/assignments/{assignment}/submissions/{id}/download")
+    AssignmentService.Download teacherDownload(@PathVariable long course,@PathVariable long assignment,@PathVariable long id,
+                                                 @AuthenticationPrincipal SessionIdentity actor) {
+        return work.download(course,assignment,id,actor.id(),true);
+    }
+
+    @GetMapping(S + "/assignments/{assignment}/submissions/{id}/download")
+    AssignmentService.Download studentDownload(@PathVariable long course,@PathVariable long assignment,@PathVariable long id,
+                                                 @AuthenticationPrincipal SessionIdentity actor) {
+        return work.download(course,assignment,id,actor.id(),false);
+    }
+
+    @PutMapping(T + "/assignments/{assignment}/submissions/{id}/grade")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void grade(@PathVariable long course,@PathVariable long assignment,@PathVariable long id,
+               @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestBody AssignmentService.Grade input) {
+        work.grade(course,assignment,id,actor.id(),input);
+    }
+
+    @PostMapping(T + "/assignments/{assignment}/submissions/{id}/release")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void release(@PathVariable long course,@PathVariable long assignment,@PathVariable long id,
+                 @AuthenticationPrincipal SessionIdentity actor) {
+        work.release(course,assignment,id,actor.id());
+    }
+
+    @GetMapping(S + "/progress")
+    Map<String, Long> progress(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
+        access.student(course,actor.id());
+        return db.sql("""
+                SELECT COUNT(*) AS total, COUNT(p.completed_at) AS completed
+                FROM lessons l LEFT JOIN lesson_progress p ON p.lesson_id=l.id AND p.student_id=?
+                WHERE l.course_id=? AND l.kind='LESSON' AND l.deleted_at IS NULL AND l.published_at IS NOT NULL
+                """).params(actor.id(),course).query((row,index) ->
+                Map.of("lessons",row.getLong("total"),"completed",row.getLong("completed"))).single();
+    }
+}

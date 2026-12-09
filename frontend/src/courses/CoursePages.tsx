@@ -1,0 +1,346 @@
+import { AuthForm } from '../identity/AuthForm';
+import { post, put } from '../identity/api';
+import type { Profile, Role } from '../identity/api';
+import { Cover, CourseCards, courseHref, humanStatus, Load, PageHeading, Paging, Pill } from './course-ui';
+import type { Course, Person } from './course-ui';
+import { LessonList, LessonRoute, TeacherVideos } from './LessonPages';
+import { AttendancePage, CourseLive, LectureRecordings, LiveCourses } from './LivePages';
+import { Assessments, QuizEditor, StudentAttempt } from './AssessmentPages';
+import { Certificates, Gradebook } from './AcademicPages';
+import { CommunityCourses, CommunityReports, CourseAssistant, CourseForum, CourseMessages } from './CommunityPages';
+import logo from '../../../docs/reference/reference-assets/ai-buddy-logo-reference.png';
+
+const params = new URLSearchParams(location.search);
+const search = (params.get('q') ?? '').slice(0, 160);
+const before = params.get('before') ?? '0';
+const after = params.get('after') ?? '0';
+
+type Assignment = { id: number; name: string; status: string; assigned: boolean };
+type Enrollment = { courseId: number; courseTitle: string; studentId: number; studentName: string; enrolledAt: string; status: string };
+
+function query(path: string, values: Record<string, string>) {
+  return path + '?' + new URLSearchParams(values).toString();
+}
+
+function List({ endpoint, path, title, profile, pickCourse }: {
+  endpoint: string; path: string; title: string; profile?: Profile; pickCourse?: boolean;
+}) {
+  const role = path === '/student/explore' ? undefined : profile?.role;
+  return <>
+    <PageHeading title={title} description={pickCourse ? 'Choose a course to manage teacher assignments.' : undefined}>
+      {path === '/admin/courses' && <a className="workspace-button" href="/admin/courses/new">Create course</a>}
+      {path === '/student/courses' && <a className="button-outline" href="/student/explore">Browse courses</a>}
+      {path === '/student/explore' && <a className="button-outline" href="/student/courses">My courses</a>}
+    </PageHeading>
+    <form action={path} className="catalog-filter" role="search">
+      <label>Filter courses<input type="search" name="q" defaultValue={search} maxLength={160} /></label>
+      <button type="submit">Filter</button>
+      {search && <a href={path}>Clear</a>}
+    </form>
+    <Load<Course[]> endpoint={query(endpoint, { q: search, before })}>{(courses) => <>
+      {role === 'ADMIN' && !pickCourse && courses.length
+        ? <div className="workspace-panel table-scroll"><table className="workspace-table">
+          <thead><tr><th scope="col">Code</th><th scope="col">Course</th><th scope="col">Category</th>
+            <th scope="col">Enrolled</th><th scope="col">Status</th></tr></thead>
+          <tbody>{courses.map((course) => <tr key={course.id}>
+            <td>{course.code}</td><td><a href={courseHref(course, role)}>{course.title}</a></td>
+            <td>{course.category}</td><td>{course.enrolledCount}</td><td><Pill>{humanStatus(course.status)}</Pill></td>
+          </tr>)}</tbody>
+        </table></div>
+        : <CourseCards courses={courses} role={role}
+            link={pickCourse ? (course) => `/admin/courses/${course.id}/teachers` : undefined} />}
+      <Paging previous={before !== '0' ? query(path, { q: search }) : undefined}
+        next={courses.length === 24 ? query(path, { q: search, before: String(courses.at(-1)!.id) }) : undefined} />
+    </>}</Load>
+  </>;
+}
+
+export function PublicCourses({ path }: { path: string }) {
+  const id = /^\/courses\/(\d+)$/.exec(path)?.[1];
+  return <div className="public-courses">
+    <header className="identity-header">
+      <a href="/courses"><img src={logo} alt="AI Buddy" /></a>
+      <nav className="workspace-actions" aria-label="Public navigation">
+        <a href="/courses">Courses</a><a href="/certificates/verify">Verify certificate</a>
+        <a className="button-outline" href="/login">Sign in</a>
+      </nav>
+    </header>
+    <main className="workspace-main">
+      {id ? <Load<Course> endpoint={`/courses/${id}`}>{(course) => <Detail course={course} />}</Load>
+        : <List path="/courses" endpoint="/courses" title="Find your next course" />}
+    </main>
+  </div>;
+}
+
+export function CourseRoute({ path, profile }: { path: string; profile: Profile }) {
+  const { role } = profile;
+  const base = `/${role.toLowerCase()}/courses`;
+  if (path === '/admin/community/reports') return <CommunityReports />;
+  const coursePicker = /^\/(student|teacher)\/(messages|discussions|assistant)$/.exec(path);
+  if (coursePicker && (coursePicker[2] !== 'assistant' || role === 'STUDENT')) {
+    return <CommunityCourses scope={role === 'TEACHER' ? 'teacher' : 'student'}
+      page={coursePicker[2] as 'messages' | 'discussions' | 'assistant'} />;
+  }
+  const forum = /^\/(student|teacher)\/courses\/(\d+)\/discussions(?:\/(\d+))?$/.exec(path);
+  if (forum) return <CourseForum scope={role === 'TEACHER' ? 'teacher' : 'student'} course={forum[2]} thread={forum[3]} />;
+  const messages = /^\/(student|teacher)\/courses\/(\d+)\/messages$/.exec(path);
+  if (messages) return <CourseMessages scope={role === 'TEACHER' ? 'teacher' : 'student'} course={messages[2]} />;
+  const assistant = /^\/student\/courses\/(\d+)\/assistant$/.exec(path);
+  if (assistant) return <CourseAssistant course={assistant[1]} />;
+  const gradebook = /^\/teacher\/courses\/(\d+)\/gradebook$/.exec(path);
+  if (gradebook) return <Gradebook course={gradebook[1]} />;
+  const certificates = /^\/(student|admin)\/courses\/(\d+)\/certificates$/.exec(path);
+  if (certificates) return <Certificates scope={role === 'ADMIN' ? 'admin' : 'student'} course={certificates[2]} />;
+  const assessment = /^\/(student|teacher)\/courses\/(\d+)\/assessments$/.exec(path);
+  if (assessment) return <Assessments course={assessment[2]} teacher={role === 'TEACHER'} />;
+  const quiz = /^\/teacher\/courses\/(\d+)\/quizzes\/(\d+|new)$/.exec(path);
+  if (quiz) return <QuizEditor course={quiz[1]} id={quiz[2]} />;
+  const attempt = /^\/student\/courses\/(\d+)\/attempts\/(\d+)$/.exec(path);
+  if (attempt) return <StudentAttempt course={attempt[1]} id={attempt[2]} />;
+  const scope = role === 'TEACHER' ? 'teacher' : role === 'STUDENT' ? 'student' : 'admin';
+  const recordings = /^\/(teacher|student)\/courses\/(\d+)\/live\/(\d+)\/recordings$/.exec(path);
+  if (recordings) return <LectureRecordings course={recordings[2]} lecture={recordings[3]} teacher={role === 'TEACHER'} />;
+  if (path === `/${scope}/live` || path === `/${scope}/attendance`) {
+    return <LiveCourses scope={scope} attendance={path.endsWith('/attendance')} />;
+  }
+  const live = /^\/(teacher|student|admin)\/courses\/(\d+)\/live(?:\/(\d+)\/attendance(?:\/imports\/(\d+))?)?$/.exec(path);
+  if (live) return live[3] ? <AttendancePage scope={scope} course={live[2]} lecture={live[3]} importId={live[4]} />
+    : <CourseLive scope={scope} course={live[2]} />;
+  if (path === '/teacher/videos' && role === 'TEACHER') return <TeacherVideos />;
+  const lesson = /^\/(teacher|student)\/courses\/(\d+)\/lessons\/(\d+|new)$/.exec(path);
+  if (lesson && (lesson[3] !== 'new' || role === 'TEACHER')) {
+    return <LessonRoute course={lesson[2]} id={lesson[3]} teacher={role === 'TEACHER'} />;
+  }
+  if (path === base) return <List endpoint={base} path={base}
+    title={role === 'ADMIN' ? 'Courses' : role === 'TEACHER' ? 'Assigned courses' : 'My courses'} profile={profile} />;
+  if (path === '/student/explore') return <List endpoint="/courses" path={path} title="Browse courses" profile={profile} />;
+  if (path === '/admin/courses/new') return <CourseForm />;
+  if (path === '/admin/teachers/assign-courses') {
+    return <List endpoint="/admin/courses" path={path} title="Assign courses" profile={profile} pickCourse />;
+  }
+  if (path === '/admin/students') return <Students />;
+  if (path === '/admin/enrollments') return <Load<Enrollment[]> endpoint={path}>{(items) => <>
+    <PageHeading title="Enrollments" description="Review the 50 most recent course enrollments." />
+    <EnrollmentTable items={items} />
+  </>}</Load>;
+
+  const success = /^\/student\/enrollment\/(\d+)\/success$/.exec(path)?.[1];
+  if (success) return <Load<Course> endpoint={`/student/courses/${success}`}>{(course) => <>
+    <PageHeading title="You are enrolled" description={course.title} />
+    <section className="workspace-panel">
+      <p>Your course is now available in My courses.</p>
+      <a className="workspace-button" href={courseHref(course, 'STUDENT')}>Open course</a>
+    </section>
+  </>}</Load>;
+
+  const studentId = /^\/admin\/students\/(\d+)$/.exec(path)?.[1];
+  if (studentId) return <Load<{ profile: Person; enrollments: Enrollment[] }> endpoint={path}>
+    {({ profile: person, enrollments }) => <>
+      <PageHeading title={person.name} description={person.email ?? undefined} />
+      <section className="workspace-panel"><h2>Student account</h2><Pill>{humanStatus(person.status)}</Pill></section>
+      <h2>Course enrollments</h2><EnrollmentTable items={enrollments} />
+    </>}
+  </Load>;
+  if (/^\/admin\/teachers\/\d+$/.test(path)) return <Load<Person> endpoint={path}>{(person) => <>
+    <PageHeading title={person.name} description={person.email ?? undefined}>
+      <a className="button-outline" href="/admin/teachers/assign-courses">Assign courses</a>
+    </PageHeading>
+    <section className="workspace-panel"><h2>Teacher account</h2><Pill>{humanStatus(person.status)}</Pill></section>
+  </>}</Load>;
+
+  const match = /^\/(?:student|teacher|admin)\/courses\/(\d+)(?:\/(edit|teachers|students|enroll))?$/.exec(path);
+  if (!match) return <PageHeading title="Page not available" />;
+  const [, id, action] = match;
+  if (role === 'STUDENT' && action === 'enroll') {
+    return <Load<Course> endpoint={`/courses/${id}`}>{(course) => <EnrollmentConfirm course={course} />}</Load>;
+  }
+  return <Load<Course> endpoint={`${base}/${id}`}>{(course) => {
+    if (role === 'ADMIN' && action === 'edit') return <CourseForm course={course} />;
+    if (role === 'ADMIN' && action === 'teachers') return <Assignments course={course} />;
+    if (role === 'TEACHER' && action === 'students') return <Roster course={course} />;
+    return <Detail course={course} role={role} />;
+  }}</Load>;
+}
+
+function Detail({ course, role }: { course: Course; role?: Role }) {
+  const displayEnrollment = !role || role === 'STUDENT';
+  return <>
+    <PageHeading title={course.title} description={`${course.code} · ${course.category}`}>
+      {role === 'ADMIN' && course.status !== 'ARCHIVED' && <>
+        <a className="workspace-button" href={`/admin/courses/${course.id}/edit`}>Edit course</a>
+        <a className="button-outline" href={`/admin/courses/${course.id}/teachers`}>Assign teachers</a>
+      </>}
+      {role === 'TEACHER' && <a className="workspace-button" href={`/teacher/courses/${course.id}/students`}>View students</a>}
+      {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
+        href={`/${role.toLowerCase()}/courses/${course.id}/live`}>Live lectures</a>}
+      {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
+        href={`/${role.toLowerCase()}/courses/${course.id}/assessments`}>Assessments</a>}
+      {role === 'TEACHER' && <a className="button-outline" href={`/teacher/courses/${course.id}/gradebook`}>Gradebook</a>}
+      {(role === 'ADMIN' || role === 'STUDENT') && <a className="button-outline"
+        href={`/${role.toLowerCase()}/courses/${course.id}/certificates`}>Certificates</a>}
+      {!role && course.enrolled && <a className="workspace-button" href={courseHref(course, 'STUDENT')}>Open course</a>}
+      {!role && !course.enrolled && course.enrollmentOpen && <a className="workspace-button" href={`/student/courses/${course.id}/enroll`}>Enroll now</a>}
+    </PageHeading>
+    {(role === 'STUDENT' || role === 'TEACHER') && <nav className="workspace-actions" aria-label="Course community">
+      <a href={`/${role.toLowerCase()}/courses/${course.id}/discussions`}>Discussions</a>
+      <a href={`/${role.toLowerCase()}/courses/${course.id}/messages`}>Messages</a>
+      {role === 'STUDENT' && <a href={`/student/courses/${course.id}/assistant`}>AI study assistant</a>}
+    </nav>}
+    <div className="dashboard-grid course-detail">
+      <section className="workspace-panel">
+        <h2>Course overview</h2><p className="course-description">{course.description}</p>
+        {role === 'STUDENT' || role === 'TEACHER' ? <LessonList course={course.id} teacher={role === 'TEACHER'} />
+          : <><h2>Course curriculum</h2><p>Published lesson content is available to enrolled students.</p></>}
+        {role === 'ADMIN' && course.status !== 'ARCHIVED' && <AuthForm label="Archive course" onSubmit={async () => {
+          if (!confirm('Archive this course and remove it from the catalog and workspaces?')) return;
+          await post(`/admin/courses/${course.id}/archive`);
+          location.reload();
+        }} />}
+      </section>
+      <section className="workspace-panel detail-sidebar">
+        <Cover course={course} />
+        {displayEnrollment
+          ? <Pill tone={course.enrolled ? 'positive' : ''}>{course.enrolled ? 'Enrolled'
+            : course.enrollmentOpen ? 'Free enrollment' : 'Enrollment closed'}</Pill>
+          : <><Pill>{humanStatus(course.status)}</Pill><p>{course.enrolledCount ?? 0} enrolled students</p>
+            <p>{course.enrollmentOpen ? 'Free enrollment open' : 'Enrollment closed'}</p></>}
+      </section>
+    </div>
+  </>;
+}
+
+function EnrollmentConfirm({ course }: { course: Course }) {
+  const target = courseHref(course, 'STUDENT');
+  return <>
+    <PageHeading title="Enroll in course" description={`${course.code} · ${course.title}`} />
+    <section className="workspace-panel edit-panel">
+      {course.enrolled ? <><p>You are already enrolled.</p><a href={target}>Open course</a></>
+        : !course.enrollmentOpen ? <p>Enrollment is closed for this course.</p>
+          : <AuthForm label="Confirm enrollment" onSubmit={async () => {
+            await post(`/student/courses/${course.id}/enroll`);
+            location.assign(`/student/enrollment/${course.id}/success`);
+          }}><p>Enrollment is free. You’ll find this course in My courses after enrolling.</p></AuthForm>}
+      <a href={courseHref(course)}>Back to course details</a>
+    </section>
+  </>;
+}
+
+function CourseForm({ course }: { course?: Course }) {
+  if (course?.status === 'ARCHIVED') return <PageHeading title="Archived courses cannot be edited" />;
+  return <>
+    <PageHeading title={course ? 'Edit course' : 'Create course'} description={course?.title} />
+    <section className="workspace-panel edit-panel">
+      <AuthForm label={course ? 'Save changes' : 'Create course'} onSubmit={async (fields) => {
+        const input = { code: fields.get('code'), title: fields.get('title'), description: fields.get('description'),
+          category: fields.get('category'), cover: fields.get('cover'), status: fields.get('status'),
+          enrollmentOpen: fields.has('enrollmentOpen') };
+        const saved = course ? await put<Course>(`/admin/courses/${course.id}`, { course: input, version: course.version })
+          : await post<Course>('/admin/courses', input);
+        location.assign(courseHref(saved, 'ADMIN'));
+      }}>
+        <div className="course-form-grid">
+          <label>Course code<input name="code" defaultValue={course?.code} pattern={'[A-Za-z0-9][A-Za-z0-9_\\-]{1,23}'}
+            minLength={2} maxLength={24} required /></label>
+          <label>Course title<input name="title" defaultValue={course?.title} maxLength={160} required /></label>
+          <label>Category<input name="category" defaultValue={course?.category} maxLength={80} required /></label>
+          <label>Cover illustration<select name="cover" defaultValue={course?.cover ?? 'LEARNING'}>
+            <option value="LEARNING">Learning</option><option value="CODE">Programming</option><option value="DATABASE">Database</option>
+          </select></label>
+          <label>Status<select name="status" defaultValue={course?.status ?? 'DRAFT'}>
+            {course?.status !== 'PUBLISHED' && <option value="DRAFT">Draft</option>}
+            <option value="PUBLISHED">Published</option>
+          </select></label>
+        </div>
+        <label>Description<textarea name="description" defaultValue={course?.description} rows={5} maxLength={4000} required /></label>
+        <label className="checkbox"><input type="checkbox" name="enrollmentOpen" defaultChecked={course?.enrollmentOpen ?? true} />
+          Allow free enrollment when published</label>
+      </AuthForm>
+      <a className="return-link" href={course ? courseHref(course, 'ADMIN') : '/admin/courses'}>Cancel</a>
+    </section>
+  </>;
+}
+
+function Assignments({ course }: { course: Course }) {
+  const path = `/admin/courses/${course.id}/teachers`;
+  return <>
+    <PageHeading title="Assign teachers" description={`${course.code} · ${course.title}`}>
+      <a className="button-outline" href={courseHref(course, 'ADMIN')}>Back to course</a>
+    </PageHeading>
+    {course.status === 'ARCHIVED' ? <p className="workspace-panel">This course is archived.</p>
+      : <Load<Assignment[]> endpoint={query(path, { after })}>{(rows) => <>
+        {!rows.length ? <p className="workspace-panel">No teachers found. <a href="/admin/teachers/register">Register teacher</a></p>
+          : <div className="workspace-panel table-scroll"><table className="workspace-table">
+            <thead><tr><th scope="col">Teacher</th><th scope="col">Account status</th>
+              <th scope="col">Assignment</th><th scope="col">Manage</th></tr></thead>
+            <tbody>{rows.map((row) => <tr key={row.id}>
+              <td>{row.name}</td><td>{humanStatus(row.status)}</td><td>{row.assigned ? 'Assigned' : 'Not assigned'}</td>
+              <td><AuthForm label={row.assigned ? 'Revoke assignment' : 'Assign teacher'} onSubmit={async () => {
+                if (row.assigned && !confirm(`Revoke access to this course for ${row.name}?`)) return;
+                await put(`${path}/${row.id}`, { active: !row.assigned });
+                location.reload();
+              }} /></td>
+            </tr>)}</tbody>
+          </table></div>}
+        <Paging previous={after !== '0' ? path : undefined}
+          next={rows.length === 24 ? query(path, { after: String(rows.at(-1)!.id) }) : undefined} />
+      </>}</Load>}
+  </>;
+}
+
+function Roster({ course }: { course: Course }) {
+  const path = `/teacher/courses/${course.id}/students`;
+  return <>
+    <PageHeading title="Course students" description={`${course.code} · ${course.title}`}>
+      <a className="button-outline" href={courseHref(course, 'TEACHER')}>Back to course</a>
+    </PageHeading>
+    <Load<Person[]> endpoint={query(path, { after })}>{(rows) => <>
+      <PeopleTable rows={rows} />
+      <Paging previous={after !== '0' ? path : undefined}
+        next={rows.length === 24 ? query(path, { after: String(rows.at(-1)!.id) }) : undefined} />
+    </>}</Load>
+  </>;
+}
+
+function Students() {
+  const path = '/admin/students';
+  return <>
+    <PageHeading title="Students" />
+    <Load<Person[]> endpoint={query(path, { after })}>{(rows) => <>
+      <PeopleTable rows={rows} admin />
+      <Paging previous={after !== '0' ? path : undefined}
+        next={rows.length === 24 ? query(path, { after: String(rows.at(-1)!.id) }) : undefined} />
+    </>}</Load>
+  </>;
+}
+
+function PeopleTable({ rows, admin = false }: { rows: Person[]; admin?: boolean }) {
+  if (!rows.length) return <p className="workspace-panel">No students found.</p>;
+  return <div className="workspace-panel table-scroll"><table className="workspace-table">
+    <thead><tr><th scope="col">Student</th><th scope="col">Email address</th>
+      {admin && <th scope="col">Courses</th>}<th scope="col">Status</th></tr></thead>
+    <tbody>{rows.map((row) => <tr key={row.id}>
+      <td>{admin ? <a href={`/admin/students/${row.id}`}>{row.name}</a> : row.name}</td>
+      <td>{row.email}</td>{admin && <td>{row.courseCount}</td>}
+      <td><Pill tone={row.status === 'ACTIVE' ? 'positive' : ''}>{humanStatus(row.status)}</Pill></td>
+    </tr>)}</tbody>
+  </table></div>;
+}
+
+function EnrollmentTable({ items }: { items: Enrollment[] }) {
+  if (!items.length) return <p className="workspace-panel">No enrollments found.</p>;
+  return <div className="workspace-panel table-scroll"><table className="workspace-table">
+    <thead><tr><th scope="col">Student</th><th scope="col">Course</th><th scope="col">Enrolled</th>
+      <th scope="col">Status</th><th scope="col">Manage</th></tr></thead>
+    <tbody>{items.map((item) => <tr key={`${item.studentId}-${item.courseId}`}>
+      <td><a href={`/admin/students/${item.studentId}`}>{item.studentName}</a></td>
+      <td><a href={`/admin/courses/${item.courseId}`}>{item.courseTitle}</a></td>
+      <td>{new Date(item.enrolledAt).toLocaleDateString()}</td><td><Pill>{humanStatus(item.status)}</Pill></td>
+      <td>{['ACTIVE', 'REVOKED'].includes(item.status) && <AuthForm
+        label={item.status === 'ACTIVE' ? 'Revoke access' : 'Restore access'} onSubmit={async () => {
+          if (!confirm('Change this student’s course access?')) return;
+          await put(`/admin/courses/${item.courseId}/enrollments/${item.studentId}`, { active: item.status === 'REVOKED' });
+          location.reload();
+        }} />}</td>
+    </tr>)}</tbody>
+  </table></div>;
+}
