@@ -1,69 +1,71 @@
-# AI Buddy LMS
+﻿# AI Buddy LMS
 
-Phase 7 adds course discussions, private course messages, notifications, and the study assistant with general Help and explicit teacher escalation. Payments are excluded. See the [Phase 7 handoff](docs/build/PHASE_7_COMMUNITY.md) for review steps and optional provider configuration.
+AI Buddy is a browser-based learning management system for running courses, sharing lessons, scheduling live classes, tracking attendance, and managing assessments. Students can enroll in open courses for free. Payments are disabled.
 
-The build uses the bundled logo and course artwork. The separate project reference PDFs and local test artifacts are not required to build and are not included in Git.
+## Use AI Buddy
 
-Phase 2 adds the role dashboards, course management, teacher course assignments, public catalog, and free student self-enrollment. The web entry point is sign-in. See [progress](PROGRESS.md) for phase gates.
+| Role | Getting started |
+| --- | --- |
+| Student | Choose **Sign up**, verify your email, and sign in. Open **Browse courses** to find a published course and enroll. Open **My courses** to view lessons, schedules, attendance, assignments, and quizzes. Use your workspace to check messages and notifications. |
+| Teacher | Activate the invitation sent by an administrator and sign in. Open an assigned course to manage lessons, live classes, attendance, assessments, and course discussions. Teachers do not self-register. |
+| Administrator | Sign in to manage users and courses. Use **Register teacher** to send an invitation. Create and publish a course, then use **Assign teachers** on its course page. |
 
-## Prerequisites
+## Run locally
 
-- JDK 21 and Node 24 LTS (use the version in [frontend/.nvmrc](frontend/.nvmrc)).
-- A running Linux Docker engine and Docker Compose v2.
-- PowerShell on Windows (or PowerShell 7 on Linux to run the local initialization script).
-- Maven is provided by the wrapper. The first build downloads public dependencies.
+You need JDK 21, Node.js 24 (see [frontend/.nvmrc](frontend/.nvmrc)), a Linux Docker engine with Docker Compose v2, and PowerShell for the local configuration script. The Maven wrapper downloads build dependencies on first use.
 
-## Start locally
-
-From the project root on Windows:
+From the repository root:
 
 ```powershell
 .\infra\initialize-local.ps1
 docker compose --env-file .env -f infra/compose.dev.yml up -d --wait --wait-timeout 180
 ```
 
-On Linux, run `pwsh -File ./infra/initialize-local.ps1` and then the same Compose command. If PowerShell is unavailable, copy [.env.example](.env.example) to `.env` and fill in the required settings before starting Compose. Use unique local-only passwords and S3 credentials. Never reuse production credentials. The initializer preserves an existing `.env`; changing credentials in that file does not rotate users in an already initialized MySQL or RabbitMQ volume.
+On Linux, use `pwsh -File ./infra/initialize-local.ps1`. Alternatively, copy [.env.example](.env.example) to `.env` and fill in the local settings before starting Compose. Use local-only credentials; do not commit `.env`.
 
-Start the API in a separate terminal from `backend`:
+In a terminal in `backend`, start the Spring Boot API:
 
 ```powershell
-$env:SPRING_PROFILES_ACTIVE = 'local'
+$env:SPRING_PROFILES_ACTIVE = 'local,attendance-events'
 .\mvnw.cmd spring-boot:run
 ```
 
-On Linux: `SPRING_PROFILES_ACTIVE=local bash ./mvnw spring-boot:run`. Flyway validates and applies migrations at startup. The local profile reads the root `.env` when launched from `backend`. Outside this profile, configure the datasource using `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD`. The loopback-only MySQL connection settings are for local use.
+On Linux: `SPRING_PROFILES_ACTIVE=local,attendance-events bash ./mvnw spring-boot:run`. Flyway applies the database migrations on startup.
 
-In another terminal from `frontend`:
+In a separate terminal in `frontend`, start the web app:
 
-```text
+```sh
 npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173> for sign-in and student registration or <http://127.0.0.1:5173/health> for the development probe. The Vite proxy forwards readiness and API requests to port 8080. Direct API health checks: <http://127.0.0.1:8080/actuator/health/liveness> and <http://127.0.0.1:8080/actuator/health/readiness>. Readiness includes MySQL; Redis, RabbitMQ and storage are independently checked by Compose and are not yet used by application workflows.
+- [Open AI Buddy](http://127.0.0.1:5173/login) to sign in or register.
+- [Open Mailpit](http://127.0.0.1:8025) to read verification, invitation, and password reset emails. Local mail is not sent externally; use fictional addresses such as `student@example.invalid`.
+- [Check API readiness](http://127.0.0.1:8080/actuator/health/readiness) if the site cannot connect.
 
-## Try identity locally
+### Create the first local administrator
 
-1. Use a fictional address under `example.invalid` when registering. Open Mailpit at <http://127.0.0.1:8025> to retrieve the verification link. The local SMTP sink does not send external mail. Open links at the configured origin (the default is <http://127.0.0.1:5173>).
-2. To create the first **local** admin, run `java -jar target/lms-0.1.0-SNAPSHOT.jar bootstrap-admin --spring.profiles.active=local` from `backend` in an interactive terminal **after** building the jar. Type a fictional name, email, and password at the prompts. The password is not echoed, passed on the command line, or written to config. This is intentionally one-time; there is no default account.
-3. Sign in as that administrator, then open **Register teacher**. Activation is sent through the local inbox. Use **Courses → Create course** to create a draft or publish a free course, then **Assign teachers** on the course page. Teachers see only assigned courses. Verified students can browse published courses and enroll where enrollment is open.
-
-Outside the local profile, neither the SMTP sink nor insecure development cookies are used. Set `AI_BUDDY_WEB_ORIGIN` to an HTTPS origin, `AI_BUDDY_MAIL_FROM` and the `SPRING_MAIL_*` SMTP settings through approved environment configuration or a secret manager. Do not configure live delivery during local testing.
-
-## Verify
-
-For the Phases 3–6 preview, see the [implementation handoff](docs/build/PHASES_3_6_HANDOFF.md). Start the web API with the `local,attendance-events` profiles to enable authorized attendance notifications. The video-processing worker is separate; after a default backend package build, the optional [worker overlay](infra/compose.worker.yml) can be combined with the local Compose file:
+There are no default accounts. From `backend`, build the JAR and run the one-time interactive bootstrap:
 
 ```powershell
+.\mvnw.cmd -DskipTests package
+java -jar target/lms-0.1.0-SNAPSHOT.jar bootstrap-admin --spring.profiles.active=local
+```
+
+On Linux, replace `.\mvnw.cmd` with `bash ./mvnw`. Follow the prompts, then sign in and publish a course. The catalog is empty until a course is published.
+
+### Enable local video processing
+
+After building the backend JAR, run this from the repository root:
+
+```sh
 docker compose --env-file .env -f infra/compose.dev.yml -f infra/compose.worker.yml up -d --build media-worker
 ```
 
-Worker startup requires current ClamAV signatures. Don't enable a video for students without a successful scan, transcode and explicit publish. Without approved Zoom credentials use manual scheduling and manual recording upload. From an assigned or enrolled course, open **Live lectures** or **Assessments**; admins manage course certificates from the course page.
+The worker needs current ClamAV signatures. Videos must finish processing before they can be published. Without configured Zoom credentials, use manual lecture scheduling and recording upload.
 
-With local infrastructure running, run `.\mvnw.cmd verify` from `backend` with the `local` profile enabled (Linux: `SPRING_PROFILES_ACTIVE=local bash ./mvnw verify`). The foundation tests use local MySQL; identity integration tests use a disposable Testcontainers MySQL database and the local Mailpit inbox. On Windows, if the Docker engine is reachable only through Docker Desktop’s Linux named pipe, set `DOCKER_HOST` to `npipe:////./pipe/dockerDesktopLinuxEngine` for the test process. From `frontend`, run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`.
+## Test and stop
 
-After building the backend jar and frontend, run `npx playwright install chromium` once, then `npm run test:e2e` from `frontend`. The suite starts dedicated loopback processes on ports 8081 and 4175. It exercises signup, verification, login, access denial and logout, and captures the three dashboards using test-only visual fixtures. For the real enroll-from-catalog test, load the [catalog fixture](frontend/e2e/fixtures/phase2-catalog.sql) **into a disposable database after Flyway** and set `PLAYWRIGHT_CATALOG_CODE=E2E-PHASE2` when running the suite against it. CI does this automatically. The suite creates fictional accounts and uses the local Mailpit sink. Never run it against an institutional database. On Windows with Edge installed you can set `PLAYWRIGHT_CHANNEL=msedge` instead of downloading Chromium. Screenshots appear under `frontend/test-results`.
-
-To stop local infrastructure while preserving its volumes, run `docker compose --env-file .env -f infra/compose.dev.yml down` from the root.
-
-See the [implementation guide](docs/reference/04_AI_Buddy_Codex_Guide.pdf) for phase gates and [the build plan](docs/build/PLANS.md) for current scope.
+- Backend: with local infrastructure running, use `./mvnw verify` (Windows: `.\mvnw.cmd verify`) from `backend` with `SPRING_PROFILES_ACTIVE=local`. Integration tests use Docker and local Mailpit.
+- Frontend: from `frontend`, run `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`.
+- Stop the API and frontend with `Ctrl+C` in their terminals. To stop Compose while keeping local data, run `docker compose --env-file .env -f infra/compose.dev.yml down` from the root.

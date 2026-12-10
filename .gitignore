@@ -22,3 +22,8 @@ docs/**
 *.key
 *.pfx
 *.p12
+
+# Local project handoff files
+/AGENTS.md
+/CODEX_START_HERE.md
+/PROGRESS.md
