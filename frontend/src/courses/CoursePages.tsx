@@ -8,7 +8,7 @@ import { AttendancePage, CourseLive, LectureRecordings, LiveCourses } from './Li
 import { Assessments, QuizEditor, StudentAttempt } from './AssessmentPages';
 import { Certificates, Gradebook } from './AcademicPages';
 import { CommunityCourses, CommunityReports, CourseAssistant, CourseForum, CourseMessages } from './CommunityPages';
-import logo from '../../../docs/reference/reference-assets/ai-buddy-logo-reference.png';
+import logo from '../assets/ai-buddy-logo-reference.png';
 
 const params = new URLSearchParams(location.search);
 const search = (params.get('q') ?? '').slice(0, 160);

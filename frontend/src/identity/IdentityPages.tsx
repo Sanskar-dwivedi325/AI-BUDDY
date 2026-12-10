@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import logo from '../../../docs/reference/reference-assets/ai-buddy-logo-reference.png';
-import illustration from '../../../docs/reference/reference-assets/course-ml-reference.png';
+import logo from '../assets/ai-buddy-logo-reference.png';
+import illustration from '../assets/course-ml-reference.png';
 import { AuthForm, confirmedPassword, EmailField, NameField, PasswordFields } from './AuthForm';
 import { homeFor, post } from './api';
 import type { Profile } from './api';

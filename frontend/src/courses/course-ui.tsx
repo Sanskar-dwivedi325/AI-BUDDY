@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ApiError, get } from '../identity/api';
 import type { Role } from '../identity/api';
-import learningArt from '../../../docs/reference/reference-assets/course-ml-reference.png';
-import codeArt from '../../../docs/reference/reference-assets/course-python-reference.png';
-import databaseArt from '../../../docs/reference/reference-assets/course-db-reference.png';
+import learningArt from '../assets/course-ml-reference.png';
+import codeArt from '../assets/course-python-reference.png';
+import databaseArt from '../assets/course-db-reference.png';
 
 export type Course = {
   id: number;

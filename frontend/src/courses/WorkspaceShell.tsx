@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { homeFor, post } from '../identity/api';
 import type { Profile, Role } from '../identity/api';
-import logo from '../../../docs/reference/reference-assets/ai-buddy-logo-reference.png';
+import logo from '../assets/ai-buddy-logo-reference.png';
 
 type NavItem = [label: string, icon: string, href?: string];
 const items: Record<Role, NavItem[]> = {
