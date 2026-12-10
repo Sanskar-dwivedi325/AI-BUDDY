@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 import com.aibuddy.lms.media.PrivateStorage;
 
 @Service
@@ -37,11 +38,13 @@ public class AssignmentService {
     private final JdbcClient db;
     private final CourseAccess access;
     private final PrivateStorage storage;
+    private final CourseNotifications notifications;
 
-    AssignmentService(JdbcClient db, CourseAccess access, PrivateStorage storage) {
+    AssignmentService(JdbcClient db, CourseAccess access, PrivateStorage storage, CourseNotifications notifications) {
         this.db = db;
         this.access = access;
         this.storage = storage;
+        this.notifications = notifications;
     }
 
     List<Assignment> list(long course, long actor, boolean teacher) {
@@ -70,6 +73,8 @@ public class AssignmentService {
         if (!item.published()) {
             if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The deadline has passed.");
             db.sql("UPDATE assignments SET published_at=CURRENT_TIMESTAMP(6) WHERE id=?").param(id).update();
+            notifications.students(course, "ASSIGNMENT_PUBLISHED", "New assignment", item.title(),
+                    "/assessments#assignments");
         }
         return get(course,id,true,false);
     }
@@ -91,6 +96,8 @@ public class AssignmentService {
         if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The assignment deadline has passed.");
         db.sql("INSERT INTO assignment_submissions (assignment_id,student_id,number,object_key) VALUES (?,?,?,?)")
                 .params(id,student,previous+1,key).update();
+        notifications.teachers(course, "ASSIGNMENT_SUBMITTED", "Assignment submitted", item.title(),
+                "/assessments#assignments");
         return submissions(course,id,student,false);
     }
 
@@ -135,7 +142,7 @@ public class AssignmentService {
     @Transactional
     public void release(long course, long assignment, long id, long teacher) {
         access.teacher(course,teacher);
-        get(course,assignment,true,false);
+        var item = get(course,assignment,true,false);
         int changed = db.sql("""
                 UPDATE assignment_submissions SET released_at=CURRENT_TIMESTAMP(6)
                 WHERE id=? AND assignment_id=? AND marks IS NOT NULL AND released_at IS NULL
@@ -144,6 +151,12 @@ public class AssignmentService {
                 SELECT EXISTS(SELECT 1 FROM assignment_submissions WHERE id=? AND assignment_id=? AND released_at IS NOT NULL)
                 """).params(id,assignment).query(Boolean.class).single()) {
             throw QuizService.conflict("Save a grade before releasing feedback.");
+        }
+        if (changed == 1) {
+            long student = db.sql("SELECT student_id FROM assignment_submissions WHERE id=?")
+                    .param(id).query(Long.class).single();
+            notifications.student(course, student, "ASSIGNMENT_GRADED", "Assignment feedback released",
+                    item.title(), "/assessments#assignments");
         }
     }
 

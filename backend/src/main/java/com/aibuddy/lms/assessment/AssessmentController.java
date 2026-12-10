@@ -164,10 +164,27 @@ class AssessmentController {
     Map<String, Long> progress(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
         access.student(course,actor.id());
         return db.sql("""
-                SELECT COUNT(*) AS total, COUNT(p.completed_at) AS completed
-                FROM lessons l LEFT JOIN lesson_progress p ON p.lesson_id=l.id AND p.student_id=?
-                WHERE l.course_id=? AND l.kind='LESSON' AND l.deleted_at IS NULL AND l.published_at IS NOT NULL
-                """).params(actor.id(),course).query((row,index) ->
-                Map.of("lessons",row.getLong("total"),"completed",row.getLong("completed"))).single();
+                WITH lesson_totals AS (
+                    SELECT COUNT(*) AS lessons, COUNT(p.completed_at) AS completed
+                    FROM lessons l LEFT JOIN lesson_progress p ON p.lesson_id=l.id AND p.student_id=:student
+                    WHERE l.course_id=:course AND l.kind='LESSON' AND l.deleted_at IS NULL AND l.published_at IS NOT NULL
+                ), quiz_totals AS (
+                    SELECT COUNT(*) AS quizzes,
+                        COUNT(CASE WHEN EXISTS (
+                            SELECT 1 FROM quiz_attempts a WHERE a.quiz_id=q.id AND a.student_id=:student
+                              AND a.submitted_at IS NOT NULL
+                        ) THEN 1 END) AS quizzes_submitted
+                    FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL
+                ), attendance_totals AS (
+                    SELECT COUNT(CASE WHEN a.status='PRESENT' THEN 1 END) AS present_count,
+                        COUNT(CASE WHEN a.status='ABSENT' THEN 1 END) AS absent_count
+                    FROM live_lectures l JOIN attendance_records a ON a.lecture_id=l.id AND a.student_id=:student
+                    WHERE l.course_id=:course AND l.status<>'CANCELLED'
+                )
+                SELECT * FROM lesson_totals CROSS JOIN quiz_totals CROSS JOIN attendance_totals
+                """).param("student",actor.id()).param("course",course).query((row,index) ->
+                Map.of("lessons",row.getLong("lessons"),"completed",row.getLong("completed"),
+                       "quizzes",row.getLong("quizzes"),"quizzesSubmitted",row.getLong("quizzes_submitted"),
+                       "present",row.getLong("present_count"),"absent",row.getLong("absent_count"))).single();
     }
 }

@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 
 @Service
 public class LiveLectures {
@@ -32,11 +33,13 @@ public class LiveLectures {
     private final JdbcClient db;
     private final CourseAccess access;
     private final ZoomClient zoom;
+    private final CourseNotifications notifications;
 
-    LiveLectures(JdbcClient db, CourseAccess access, ZoomClient zoom) {
+    LiveLectures(JdbcClient db, CourseAccess access, ZoomClient zoom, CourseNotifications notifications) {
         this.db = db;
         this.access = access;
         this.zoom = zoom;
+        this.notifications = notifications;
     }
 
     public void requireLecture(long course, long lecture) {
@@ -86,6 +89,7 @@ public class LiveLectures {
                 .param("description", input.description().strip()).param("start", Timestamp.from(start))
                 .param("duration", input.durationMinutes()).param("meeting", meeting, Types.VARCHAR)
                 .param("join", join, Types.VARCHAR).update(key, "id");
+        notifications.students(course, "LECTURE_SCHEDULED", "Live lecture scheduled", input.title().strip(), "/live");
         return db.sql("SELECT * FROM live_lectures WHERE id=?").param(key.getKey().longValue())
                 .query(LiveLectures::view).single();
     }

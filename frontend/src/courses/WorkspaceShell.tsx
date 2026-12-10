@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { homeFor, post } from '../identity/api';
 import type { Profile, Role } from '../identity/api';
 import logo from '../assets/ai-buddy-logo-reference.png';
+import { NotificationBell } from './NotificationBell';
 
 type NavItem = [label: string, icon: string, href?: string];
 const items: Record<Role, NavItem[]> = {
@@ -63,13 +64,14 @@ export function WorkspaceShell({ profile, path, children }: {
               defaultValue={new URLSearchParams(location.search).get('q') ?? ''} />
           </label>
         </form>
-        <a href="/notifications" className="button-outline" aria-current={path === '/notifications' ? 'page' : undefined}>Notifications</a>
+        <NotificationBell current={path === '/notifications'} />
         <details className="workspace-menu">
           <summary aria-label="Account menu" className="avatar">{initials(profile.name)}</summary>
           <AccountMenu />
         </details>
       </header>
-      <main id="workspace-main" className="workspace-main" tabIndex={-1}>{children}</main>
+      <main id="workspace-main" className={path === home ? 'workspace-main' : 'workspace-main workspace-inner-page'}
+        tabIndex={-1}>{children}</main>
     </div>
   </div>;
 }

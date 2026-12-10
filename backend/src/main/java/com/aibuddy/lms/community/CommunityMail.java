@@ -50,6 +50,7 @@ class CommunityMail {
                 SELECT u.email FROM user_notifications n JOIN users u ON u.id=n.user_id
                 JOIN courses c ON c.id=n.course_id
                 WHERE n.id=? AND n.email_sent_at IS NULL AND u.status='ACTIVE' AND u.verified_at IS NOT NULL
+                  AND DATE_ADD(n.created_at,INTERVAL 1 MONTH)>CURRENT_TIMESTAMP(6)
                   AND ((u.role='STUDENT' AND c.status='PUBLISHED' AND EXISTS(SELECT 1 FROM enrollments e
                           WHERE e.student_id=u.id AND e.course_id=c.id AND e.revoked_at IS NULL))
                         OR (u.role='TEACHER' AND c.status<>'ARCHIVED' AND EXISTS(SELECT 1 FROM teacher_courses t

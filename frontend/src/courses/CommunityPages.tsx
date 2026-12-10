@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { post } from '../identity/api';
-import { CourseCards, Load, PageHeading, Paging, Pill } from './course-ui';
+import { CourseCards, Load, PageHeading, Paging } from './course-ui';
 import type { Course } from './course-ui';
+import { refreshNotificationBell } from './NotificationBell';
+import inboxArtwork from '../assets/notification-inbox.png';
 
 type Scope = 'student' | 'teacher';
 type Thread = { id: number; title: string; body: string; author: string; createdAt: string };
 type Reply = { id: number; body: string; author: string; createdAt: string };
 type Report = { id: number; title: string; body: string; reason: string };
-type Message = { id: number; sender: string; body: string; createdAt: string };
+type Message = { id: number; senderId: number; sender: string; body: string; createdAt: string };
 type Person = { id: number; name: string };
-type Notice = { id: number; label: string; target: string; createdAt: string; read: boolean };
+type Notice = { id: number; label: string; courseTitle: string; detail: string | null;
+  sender: string | null; preview: string | null; target: string; createdAt: string; read: boolean };
 type Answer = { id: number; answer: string; provider: 'AI' | 'LOCAL';
   citations: { lessonId: number; title: string; path: string }[] };
 
@@ -97,19 +100,25 @@ export function CourseMessages({ scope, course }: { scope: Scope; course: string
   const after = cursor('after');
   return <>
     <PageHeading title="Course messages"><a href={base}>Back to course</a></PageHeading>
-    <section className="workspace-panel"><h2>{scope === 'student' ? 'Assigned teachers' : 'Enrolled students'}</h2>
+    <div className="message-workspace">
+    <section className="workspace-panel message-contacts"><h2>{scope === 'student' ? 'Assigned teachers' : 'Enrolled students'}</h2>
       <Load<Person[]> endpoint={`${base}/message-contacts?after=${after}`}>{(people) => <>
-        {!people.length ? <p>No eligible contacts on this page.</p> : <ul>{people.map((person) => <li key={person.id}>
+        {!people.length ? <p>No eligible contacts on this page.</p> : <ul className="contact-list">{people.map((person) => <li key={person.id}>
           <a href={`${path}?with=${person.id}`} aria-current={String(person.id) === peer ? 'page' : undefined}>{person.name}</a>
         </li>)}</ul>}
         <Paging previous={after !== '0' ? path : undefined}
           next={people.length === 50 ? `${path}?after=${people.at(-1)!.id}` : undefined} />
       </>}</Load>
     </section>
-    {peer !== '0' && <Load<Message[]> endpoint={`${path}/${peer}?before=${before}`}>{(messages) =>
-      <section className="workspace-panel edit-panel">
+    {peer === '0' ? <section className="workspace-panel empty-panel">
+      <h2>Choose a contact</h2><p>Select a name to open a private course conversation.</p>
+    </section> : <Load<Message[]> endpoint={`${path}/${peer}?before=${before}`}>{(messages) =>
+      <section className="workspace-panel message-conversation">
         <h2>Private conversation</h2>
-        {!messages.length ? <p>No messages on this page.</p> : <ul>{messages.map((msg) => <li key={msg.id}>
+        {query.get('from') !== 'notification' && before === '0' && messages.length > 0
+          && <ConversationReceipt endpoint={`${path}/${peer}/read`} through={messages[0].id} />}
+        {!messages.length ? <p>No messages on this page.</p> : <ul className="message-list">{messages.slice().reverse().map((msg) =>
+        <li key={msg.id} data-outgoing={String(msg.senderId) !== peer}>
           <strong>{msg.sender}</strong> · <time dateTime={msg.createdAt}>{new Date(msg.createdAt).toLocaleString()}</time>
           <p className="course-description">{msg.body}</p>
         </li>)}</ul>}
@@ -121,26 +130,77 @@ export function CourseMessages({ scope, course }: { scope: Scope; course: string
         }}><label>Message<textarea name="message" maxLength={4000} required /></label></AuthForm>
       </section>}
     </Load>}
+    </div>
   </>;
+}
+
+function ConversationReceipt({ endpoint, through }: { endpoint: string; through: number }) {
+  useEffect(() => {
+    void post(endpoint, { through }).then(refreshNotificationBell).catch(() => {
+      // A failed receipt leaves the notification unread; opening the conversation retries it.
+    });
+  }, [endpoint, through]);
+  return null;
 }
 
 export function Notifications() {
   const before = cursor('before');
   return <>
-    <PageHeading title="Notifications" />
+    <PageHeading title="Notifications" description="Course updates and messages from the past month.">
+      <img className="inbox-art" src={inboxArtwork} width={640} height={320} alt="" />
+    </PageHeading>
     <Load<Notice[]> endpoint={`/notifications?before=${before}`}>{(items) => <section className="workspace-panel">
-      {!items.length ? <p>No notifications on this page.</p> : <ul>{items.map((item) => <li key={item.id}>
-        <a href={item.target}>{item.label}</a>{' '}<Pill>{item.read ? 'Read' : 'Unread'}</Pill>
-        <p className="muted">{new Date(item.createdAt).toLocaleString()}</p>
-        {!item.read && <AuthForm label="Mark as read" onSubmit={async () => {
-          await post(`/notifications/${item.id}/read`);
-          location.reload();
-        }} />}
-      </li>)}</ul>}
+      {!items.length ? <div className="empty-panel">
+        <h2>{before === '0' ? 'No notifications yet' : 'No older notifications'}</h2>
+        {before === '0' && <p>New course messages and updates will appear here.</p>}
+      </div> : <ul className="notice-list">{items.map((item) => <NotificationRow key={item.id} item={item} />)}</ul>}
       <Paging previous={before !== '0' ? '/notifications' : undefined}
         next={items.length === 30 ? `/notifications?before=${items.at(-1)!.id}` : undefined} />
     </section>}</Load>
   </>;
+}
+
+function NotificationRow({ item }: { item: Notice }) {
+  const [read, setRead] = useState(item.read);
+  const [openError, setOpenError] = useState('');
+  async function markRead() {
+    await post(`/notifications/${item.id}/read`);
+    setRead(true);
+    refreshNotificationBell();
+  }
+
+  async function open() {
+    setOpenError('');
+    try {
+      if (!read) await markRead();
+      const destination = new URL(item.target, location.origin);
+      if (destination.pathname.endsWith('/messages')) destination.searchParams.set('from', 'notification');
+      location.assign(destination.href);
+    } catch {
+      setOpenError('Could not mark this notification as read. Try again.');
+    }
+  }
+
+  return <li data-unread={!read}>
+        <div className="notice-heading">
+          <a href={item.target} onClick={(event) => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            void open();
+          }}>{item.label}</a>
+          <span className="notice-status">
+            {!read && <span className="notice-unread-dot" aria-hidden="true" />}
+            <span>{read ? 'Read' : 'Unread'}</span>
+          </span>
+        </div>
+        <p>{item.courseTitle}{item.sender && <> · From {item.sender}</>}</p>
+        {item.detail && <p className="course-description">{item.detail}</p>}
+        {item.preview && <p className="course-description">{item.preview}</p>}
+        <p className="muted notice-time"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(undefined,
+          { dateStyle: 'medium', timeStyle: 'short' })}</time></p>
+        {!read && <AuthForm label="Mark as read" onSubmit={markRead} />}
+        {openError && <p role="alert" className="form-error">{openError}</p>}
+      </li>;
 }
 
 export function CommunityReports() {

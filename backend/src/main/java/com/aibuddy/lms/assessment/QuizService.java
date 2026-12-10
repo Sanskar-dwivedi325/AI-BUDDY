@@ -27,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 
 @Service
 public class QuizService {
@@ -48,12 +49,15 @@ public class QuizService {
     private final CourseAccess access;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final CourseNotifications notifications;
 
-    QuizService(JdbcClient db, CourseAccess access, ObjectMapper json, TransactionTemplate tx) {
+    QuizService(JdbcClient db, CourseAccess access, ObjectMapper json, TransactionTemplate tx,
+                CourseNotifications notifications) {
         this.db = db;
         this.access = access;
         this.json = json;
         this.tx = tx;
+        this.notifications = notifications;
     }
 
     List<Summary> list(long course, long actor, boolean teach) {
@@ -104,6 +108,7 @@ public class QuizService {
         if (!row.quiz().published()) {
             if (!row.quiz().closesAt().isAfter(Instant.now())) throw conflict("This quiz has already closed.");
             db.sql("UPDATE quizzes SET published_at=CURRENT_TIMESTAMP(6),version=version+1 WHERE id=?").param(id).update();
+            notifications.students(course, "QUIZ_PUBLISHED", "New quiz", row.quiz().title(), "/assessments#quizzes");
         }
         return quiz(course,id,false).quiz();
     }

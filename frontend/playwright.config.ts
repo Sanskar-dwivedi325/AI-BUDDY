@@ -18,10 +18,11 @@ export default defineConfig({
       command: 'java -jar target/lms-0.1.0-SNAPSHOT.jar --spring.profiles.active=local '
         + `--server.port=8081 --ai-buddy.identity.web-origin=${web}`,
       url: `${api}/actuator/health/readiness`,
-      timeout: 60_000,
+      timeout: 120_000,
+      stdout: 'pipe',
     },
     {
-      command: 'npm run preview -- --port 4175',
+      command: 'npm run preview -- --host 127.0.0.1 --port 4175 --strictPort --bypass-lock',
       env: { AI_BUDDY_API_URL: api },
       url: web,
     },

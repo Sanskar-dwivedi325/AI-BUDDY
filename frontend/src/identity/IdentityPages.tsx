@@ -111,12 +111,64 @@ export function IdentityPage({ path }: { path: string }) {
     case '/activate-teacher':
       return passwordLinkPage(true, token);
     case '/terms':
-    case '/privacy':
-      return <IdentityLayout title={path === '/terms' ? 'Terms of use' : 'Privacy notice'}
+      return <IdentityLayout title="Terms of use"
         intro="This development site is for fictional test accounts only. Do not enter personal information."
         centered>
         <p>The institution’s approved policies must be in place before real student registration opens.</p>
         <a href="/register">Back to registration</a>
+      </IdentityLayout>;
+    case '/privacy':
+      return <IdentityLayout title="Privacy Policy" intro="How information is used in the AI Buddy preview." centered>
+        <div className="site-info">
+          <section>
+            <h2>Accounts and course activity</h2>
+            <p>AI Buddy stores account details and course activity such as enrollments, attendance, submissions,
+              feedback, and messages so it can provide the learning workspace.</p>
+          </section>
+          <section>
+            <h2>Who can see course records</h2>
+            <p>Access depends on your account role and course membership. Private recordings and submissions
+              are only available to authorized accounts.</p>
+          </section>
+          <section>
+            <h2>Preview use</h2>
+            <p>Use fictional data in this preview. The institution’s approved privacy policy and retention rules
+              must be in place before real student registration opens.</p>
+            <a href="/contact">Ask a privacy question</a>
+          </section>
+        </div>
+      </IdentityLayout>;
+    case '/about':
+      return <IdentityLayout title="About Us" intro="AI Buddy is a web-based learning workspace." centered>
+        <div className="site-info">
+          <section>
+            <h2>For students</h2>
+            <p>Browse courses, follow lessons and live classes, and keep track of attendance and assessments.</p>
+            <a href="/courses">Browse courses</a>
+          </section>
+          <section>
+            <h2>For teachers and administrators</h2>
+            <p>Teachers manage learning in assigned courses. Administrators invite teachers and manage courses
+              and account access.</p>
+            <a href="/login">Sign in to your workspace</a>
+          </section>
+        </div>
+      </IdentityLayout>;
+    case '/contact':
+      return <IdentityLayout title="Contact Us" intro="Find the right place to ask for help." centered>
+        <div className="site-info">
+          <section>
+            <h2>Course questions</h2>
+            <p>Students and teachers can use Messages in their workspace to contact someone in an active course.</p>
+            <a href="/login">Sign in to use Messages</a>
+          </section>
+          <section>
+            <h2>Account, access, or privacy help</h2>
+            <p>Contact your institution’s AI Buddy administrator for account access or privacy requests.
+              A public support inbox hasn’t been configured for this preview.</p>
+            <a href="/forgot-password">Reset your password</a>
+          </section>
+        </div>
       </IdentityLayout>;
     default:
       return <IdentityLayout title="Page not available" intro="This page is not part of the current release." centered>

@@ -1,20 +1,10 @@
 package com.aibuddy.lms.assessment;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.PDPage;
-import org.apache.pdfbox.pdmodel.PDPageContentStream;
-import org.apache.pdfbox.pdmodel.font.PDFont;
-import org.apache.pdfbox.pdmodel.font.PDType0Font;
-import org.apache.pdfbox.pdmodel.font.PDType1Font;
-import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -27,9 +17,11 @@ import com.aibuddy.lms.media.PrivateStorage;
 
 @Service
 class AcademicRecords {
+    private static final String STYLED_CERTIFICATES = "certificates/v2/";
     record Points(long studentId,String studentName,int assignmentMarks,int assignmentMax,int quizMarks,int quizMax) {}
     record Certificate(String id,String courseTitle,Instant issuedAt,boolean revoked) {}
     record Candidate(long id,String name) {}
+    private record DownloadCertificate(String key,String studentName,String courseTitle,Instant issuedAt) {}
     private final JdbcClient db;
     private final CourseAccess access;
     private final PrivateStorage storage;
@@ -96,13 +88,13 @@ class AcademicRecords {
                 .params(course,student).query(Boolean.class).single()) throw QuizService.conflict("A certificate already exists.");
         String name = db.sql("SELECT full_name FROM users WHERE id=?").param(student).query(String.class).single();
         String id = UUID.randomUUID().toString();
-        String key = "certificates/" + UUID.randomUUID() + ".pdf";
-        byte[] document = pdf(name,title,id);
-        storage.store(key,"application/pdf",document);
+        String key = STYLED_CERTIFICATES + UUID.randomUUID() + ".pdf";
+        Instant issuedAt = Instant.now();
+        storage.store(key,"application/pdf",CertificateArtwork.render(name,title,id,issuedAt,font));
         db.sql("""
-                INSERT INTO certificates(public_id,course_id,student_id,issued_by,course_title,storage_key)
-                VALUES (?,?,?,?,?,?)
-                """).params(id,course,student,admin,title,key).update();
+                INSERT INTO certificates(public_id,course_id,student_id,issued_by,course_title,storage_key,issued_at)
+                VALUES (?,?,?,?,?,?,?)
+                """).params(id,course,student,admin,title,key,Timestamp.from(issuedAt)).update();
         return verify(id);
     }
 
@@ -129,9 +121,23 @@ class AcademicRecords {
                 row.getString(2),row.getTimestamp(3).toInstant(),row.getTimestamp(4)!=null)).list();
     }
 
-    String download(String id,long student) {
-        String key=db.sql("SELECT storage_key FROM certificates WHERE public_id=? AND student_id=? AND revoked_at IS NULL")
-                .params(id,student).query(String.class).optional().orElseThrow(QuizService::missing);
+    @Transactional
+    public String download(String id,long student) {
+        var certificate=db.sql("""
+                SELECT c.storage_key,u.full_name,c.course_title,c.issued_at
+                FROM certificates c JOIN users u ON u.id=c.student_id
+                WHERE c.public_id=? AND c.student_id=? AND c.revoked_at IS NULL
+                FOR UPDATE
+                """).params(id,student).query((row,index)->new DownloadCertificate(row.getString(1),
+                row.getString(2),row.getString(3),row.getTimestamp(4).toInstant()))
+                .optional().orElseThrow(QuizService::missing);
+        String key=certificate.key();
+        if (!key.startsWith(STYLED_CERTIFICATES)) {
+            key=STYLED_CERTIFICATES+id+".pdf";
+            storage.store(key,"application/pdf",CertificateArtwork.render(certificate.studentName(),
+                    certificate.courseTitle(),id,certificate.issuedAt(),font));
+            db.sql("UPDATE certificates SET storage_key=? WHERE public_id=?").params(key,id).update();
+        }
         return storage.submissionUrl(key,"certificate.pdf");
     }
 
@@ -154,38 +160,6 @@ class AcademicRecords {
     private String lock(long course) {
         return db.sql("SELECT title FROM courses WHERE id=? AND status='PUBLISHED' FOR UPDATE").param(course)
                 .query(String.class).optional().orElseThrow(QuizService::missing);
-    }
-
-    private byte[] pdf(String student,String course,String verification) {
-        try (var document=new PDDocument(); var output=new ByteArrayOutputStream()) {
-            var page=new PDPage();
-            document.addPage(page);
-            PDFont type;
-            if (font.isBlank()) type=new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-            else try (var file=Files.newInputStream(Path.of(font))) { type=PDType0Font.load(document,file); }
-            try (var stream=new PDPageContentStream(document,page)) {
-                line(stream,type,24,710,"AI Buddy");
-                line(stream,type,18,665,"Certificate of completion");
-                line(stream,type,13,620,"Student: "+student);
-                line(stream,type,13,595,"Course: "+course);
-                line(stream,type,11,550,"Verification ID: "+verification);
-            }
-            document.save(output);
-            return output.toByteArray();
-        } catch (IOException | IllegalArgumentException invalid) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "The certificate could not be rendered. Check the configured certificate font.");
-        }
-    }
-
-    private static void line(PDPageContentStream stream,PDFont font,float size,float y,String text) throws IOException {
-        text=text.replaceAll("[\\p{Cntrl}]"," ");
-        float width=font.getStringWidth(text)/1000*size;
-        stream.beginText();
-        stream.setFont(font,width>500 ? size*500/width : size);
-        stream.newLineAtOffset(54,y);
-        stream.showText(text);
-        stream.endText();
     }
 
     static String csvValue(String field) {

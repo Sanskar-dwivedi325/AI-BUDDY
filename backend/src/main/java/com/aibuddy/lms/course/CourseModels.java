@@ -31,7 +31,8 @@ final class CourseModels {
                       Instant enrolledAt, String status) {}
     record Activity(String action, String courseTitle, Instant occurredAt) {}
     record UpcomingLecture(long courseId, String courseTitle, String title, Instant beginsAt, int durationMinutes) {}
+    record StudentMetrics(long lessonsCompleted, long present, long absent) {}
     record Dashboard(long courses, Long students, Long teachers, java.util.List<Course> recentCourses,
                      java.util.List<Person> recentTeachers, java.util.List<Activity> activity,
-                     UpcomingLecture upcomingLecture) {}
+                     UpcomingLecture upcomingLecture, StudentMetrics studentMetrics) {}
 }

@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 
 @Service
 public class Lessons {
@@ -41,11 +42,13 @@ public class Lessons {
     private final JdbcClient db;
     private final CourseAccess access;
     private final PrivateStorage storage;
+    private final CourseNotifications notifications;
 
-    public Lessons(JdbcClient db, CourseAccess access, PrivateStorage storage) {
+    public Lessons(JdbcClient db, CourseAccess access, PrivateStorage storage, CourseNotifications notifications) {
         this.db = db;
         this.access = access;
         this.storage = storage;
+        this.notifications = notifications;
     }
 
     List<Lesson> list(long course, long actor, boolean teacher, long after) {
@@ -207,7 +210,16 @@ public class Lessons {
                 INSERT INTO outbox_events (id,event_type,aggregate_id,payload,occurred_at,available_at)
                 VALUES (?,'LESSON_PUBLISHED',?,JSON_OBJECT('courseId',?,'lessonId',?),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
                 """).params(UUID.randomUUID().toString(), Long.toString(id), course, id).update();
-        return detail(course, id, actor, true);
+        Lesson published = detail(course, id, actor, true);
+        if (published.kind().equals("RECORDING")) {
+            long lecture = db.sql("SELECT lecture_id FROM live_recordings WHERE lesson_id=?")
+                    .param(id).query(Long.class).single();
+            notifications.students(course, "RECORDING_PUBLISHED", "New lecture recording", published.title(),
+                    "/live/" + lecture + "/recordings");
+        } else {
+            notifications.students(course, "LESSON_PUBLISHED", "New lesson", published.title(), "/lessons/" + id);
+        }
+        return published;
     }
 
     Playback playback(long course, long id, long actor, boolean teacher) {

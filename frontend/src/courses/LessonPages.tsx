@@ -1,13 +1,20 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, put, remove } from '../identity/api';
-import { CourseCards, Load, PageHeading, Pill, Paging } from './course-ui';
+import { Cover, CourseCards, Load, PageHeading, Pill, Paging } from './course-ui';
 import type { Course } from './course-ui';
 
 type Lesson = { id: number; courseId: number; title: string; description: string; version: number;
   kind: 'LESSON' | 'RECORDING';
   status: 'DRAFT' | 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'PUBLISHED' | 'FAILED';
   failure: string | null; seconds: number; completed: boolean };
+
+type Playback = { url: string; posterUrl: string | null };
+const privateVideoControls = {
+  controlsList: 'nodownload',
+  playsInline: true,
+  onContextMenu: (event: React.MouseEvent<HTMLVideoElement>) => event.preventDefault(),
+};
 
 const titleByState: Record<Lesson['status'], string> = {
   DRAFT: 'Draft', UPLOADING: 'Awaiting upload', QUEUED: 'Queued', PROCESSING: 'Processing',
@@ -41,6 +48,140 @@ export function LessonList({ course, teacher }: { course: number; teacher: boole
   </>;
 }
 
+export function StudentCourseViewer({ course }: { course: Course }) {
+  const path = `/student/courses/${course.id}`;
+  const after = new URLSearchParams(location.search).get('lessonAfter') ?? '0';
+  return <Load<Lesson[]> endpoint={`${path}/lessons?after=${encodeURIComponent(after)}`}>
+    {(lessons) => <CoursePlaylist course={course} path={path} after={after} initialLessons={lessons} />}
+  </Load>;
+}
+
+function CoursePlaylist({ course, path, after, initialLessons }: {
+  course: Course; path: string; after: string; initialLessons: Lesson[];
+}) {
+  const [lessons, setLessons] = useState(initialLessons);
+  const [activeId, setActiveId] = useState<number>();
+  const [playback, setPlayback] = useState<Playback>();
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState('');
+  const video = useRef<HTMLVideoElement>(null);
+  const request = useRef(0);
+  const active = lessons.find((lesson) => lesson.id === activeId);
+
+  async function save(lesson: Lesson, completed: boolean, seconds: number) {
+    try {
+      const result = await put<Lesson>(`${path}/lessons/${lesson.id}/progress`,
+        { completed, seconds: Math.floor(seconds) });
+      setLessons((items) => items.map((item) => item.id === lesson.id
+        ? { ...item, seconds: result.seconds, completed: item.completed || result.completed } : item));
+    } catch {
+      setMessage('Could not save lesson progress.');
+    }
+  }
+
+  async function play(element: HTMLVideoElement, version: number) {
+    try {
+      await element.play();
+    } catch (error) {
+      if (request.current === version && error instanceof DOMException && error.name === 'NotAllowedError') {
+        setMessage('Press Play in the video player to start.');
+      }
+    }
+  }
+
+  function isCurrentSource(element: HTMLVideoElement) {
+    return playback && element.currentSrc === new URL(playback.url, location.href).href;
+  }
+
+  async function select(lesson: Lesson) {
+    const player = video.current;
+    if (window.matchMedia('(max-width: 840px)').matches) player?.scrollIntoView({ block: 'nearest' });
+    if (active?.id === lesson.id && playback && player) {
+      void play(player, request.current);
+      return;
+    }
+    if (active && player && !player.paused && isCurrentSource(player)) {
+      void save(active, false, player.currentTime);
+    }
+    const version = ++request.current;
+    setActiveId(lesson.id);
+    setPlayback(undefined);
+    setLoading(true);
+    setMessage('');
+    try {
+      const grant = await get<Playback>(`${path}/lessons/${lesson.id}/playback`);
+      if (request.current === version) setPlayback(grant);
+    } catch {
+      if (request.current === version) setMessage('Could not open this lesson. Try again.');
+    } finally {
+      if (request.current === version) setLoading(false);
+    }
+  }
+
+  return <div className="lesson-viewer">
+    <div className="lesson-viewer-main">
+      <section className="workspace-panel lesson-theater" aria-label="Lesson player">
+        <div className="lesson-stage">
+          <video ref={video} {...privateVideoControls} controls={!!playback} preload={playback ? 'auto' : 'none'}
+            aria-label={active?.title ?? 'Course lesson player'} src={playback?.url} poster={playback?.posterUrl ?? undefined}
+            onLoadedMetadata={(event) => {
+              const element = event.currentTarget;
+              if (!active || !isCurrentSource(element)) return;
+              if (active.seconds > 0 && active.seconds < element.duration) element.currentTime = active.seconds;
+              void play(element, request.current);
+            }}
+            onPlay={() => setMessage('')}
+            onPause={(event) => {
+              if (active && !event.currentTarget.ended && isCurrentSource(event.currentTarget)) {
+                void save(active, false, event.currentTarget.currentTime);
+              }
+            }}
+            onEnded={(event) => {
+              if (active && isCurrentSource(event.currentTarget)) void save(active, true, event.currentTarget.currentTime);
+            }}
+            onError={(event) => {
+              if (!playback || event.currentTarget.src !== new URL(playback.url, location.href).href) return;
+              setPlayback(undefined);
+              setMessage('Playback did not load. Request a new link to try again.');
+            }} />
+          {!playback && <div className="lesson-stage-placeholder">
+            <Cover course={course} />
+            <div>
+              <p role="status">{loading ? 'Opening lesson…' : message || (lessons.length
+                ? 'Choose a lesson to start watching' : 'No published lessons yet')}</p>
+              {!loading && message && active && <button type="button" onClick={() => void select(active)}>Try again</button>}
+            </div>
+          </div>}
+        </div>
+        {active && <div className="lesson-current">
+          <div><h2>{active.title}</h2>{active.description && <p className="course-description">{active.description}</p>}</div>
+          {active.completed ? <Pill tone="positive">Completed</Pill> : <button type="button"
+            onClick={() => void save(active, true, video.current && isCurrentSource(video.current)
+              ? video.current.currentTime : active.seconds)}>Mark complete</button>}
+          {playback && message && <p role="status">{message}</p>}
+        </div>}
+      </section>
+      <section className="workspace-panel lesson-overview">
+        <h2>Course overview</h2>
+        <p className="course-description">{course.description}</p>
+        <Pill tone="positive">Enrolled</Pill>
+      </section>
+    </div>
+    <section className="workspace-panel lesson-playlist" aria-labelledby="lesson-playlist-heading">
+      <h2 id="lesson-playlist-heading">Course lessons</h2>
+      {lessons.length > 0 && <ol>{lessons.map((lesson, index) => <li key={lesson.id}>
+        <button type="button" className="lesson-choice" aria-current={activeId === lesson.id ? 'true' : undefined}
+          onClick={() => void select(lesson)}>
+          <span className="lesson-choice-number" aria-hidden="true">{after === '0' ? index + 1 : '▶'}</span>
+          <span>{lesson.title}<small>{activeId === lesson.id ? 'Selected' : lesson.completed ? 'Completed' : 'Video lesson'}</small></span>
+        </button>
+      </li>)}</ol>}
+      <Paging previous={after === '0' ? undefined : path}
+        next={lessons.length === 50 ? `${path}?lessonAfter=${lessons.at(-1)!.id}` : undefined} />
+    </section>
+  </div>;
+}
+
 export function LessonRoute({ course, id, teacher }: { course: string; id: string; teacher: boolean }) {
   const coursePath = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
   const lessonPath = `${coursePath}/lessons`;
@@ -67,16 +208,34 @@ function LessonFields({ lesson, onSave }: { lesson?: Lesson; onSave: (input: obj
   </AuthForm>;
 }
 
-function LessonDetail({ lesson, endpoint, coursePath, teacher }: {
+function LessonDetail({ lesson: initialLesson, endpoint, coursePath, teacher }: {
   lesson: Lesson; endpoint: string; coursePath: string; teacher: boolean;
 }) {
+  const [lesson, setLesson] = useState(initialLesson);
   const processing = ['QUEUED', 'PROCESSING'].includes(lesson.status);
   return <>
     <PageHeading title={lesson.title} description={lesson.description}>
       <a className="button-outline" href={coursePath}>Back to course</a>
     </PageHeading>
     {!teacher ? <LessonPlayer endpoint={endpoint} lesson={lesson} student={lesson.kind === 'LESSON'} /> :
-      <div className="dashboard-grid">
+      <div className="dashboard-grid teacher-lesson-grid">
+        <section className="workspace-panel edit-panel">
+          <header className="panel-heading">
+            <h2>Lesson video</h2>
+            <span role="status"><Pill tone={lesson.status === 'PUBLISHED' ? 'positive' : ''}>
+              {titleByState[lesson.status]}
+            </Pill></span>
+          </header>
+          {processing && <><p>The lesson remains hidden until processing finishes and you publish it.</p>
+            <button type="button" onClick={() => location.reload()}>Refresh status</button></>}
+          {lesson.status === 'FAILED' && <p role="alert">The video could not be processed. Upload a supported file to retry.</p>}
+          {!processing && !['READY', 'PUBLISHED'].includes(lesson.status)
+            && <VideoUpload endpoint={endpoint} />}
+          {lesson.status === 'READY' && <AuthForm label="Publish lesson" onSubmit={async () => {
+            setLesson(await post<Lesson>(`${endpoint}/publish`));
+          }} />}
+          {lesson.status === 'PUBLISHED' && <LessonPlayer endpoint={endpoint} lesson={lesson} autoPlay />}
+        </section>
         <section className="workspace-panel edit-panel">
           <h2>Edit lesson</h2>
           <LessonFields lesson={lesson} onSave={async (input) => {
@@ -92,20 +251,6 @@ function LessonDetail({ lesson, endpoint, coursePath, teacher }: {
             }} />
           </details>}
         </section>
-        <section className="workspace-panel edit-panel">
-          <h2>Lesson video</h2>
-          <p role="status"><Pill>{titleByState[lesson.status]}</Pill></p>
-          {processing && <><p>The lesson remains hidden until processing finishes and you publish it.</p>
-            <button type="button" onClick={() => location.reload()}>Refresh status</button></>}
-          {lesson.status === 'FAILED' && <p role="alert">The video could not be processed. Upload a supported file to retry.</p>}
-          {!processing && !['READY', 'PUBLISHED'].includes(lesson.status)
-            && <VideoUpload endpoint={endpoint} />}
-          {lesson.status === 'READY' && <AuthForm label="Publish lesson" onSubmit={async () => {
-            await post(`${endpoint}/publish`);
-            location.reload();
-          }} />}
-        </section>
-        {['READY', 'PUBLISHED'].includes(lesson.status) && <LessonPlayer endpoint={endpoint} lesson={lesson} />}
       </div>}
   </>;
 }
@@ -129,19 +274,32 @@ function VideoUpload({ endpoint }: { endpoint: string }) {
   </AuthForm>;
 }
 
-function LessonPlayer({ endpoint, lesson, student = false }: { endpoint: string; lesson: Lesson; student?: boolean }) {
+function LessonPlayer({ endpoint, lesson, student = false, autoPlay = false }: {
+  endpoint: string; lesson: Lesson; student?: boolean; autoPlay?: boolean;
+}) {
   const video = useRef<HTMLVideoElement>(null);
-  const [session, setSession] = useState<{ url: string; posterUrl: string | null }>();
+  const [session, setSession] = useState<Playback>();
+  const [request, setRequest] = useState(autoPlay ? 1 : 0);
+  const [loading, setLoading] = useState(autoPlay);
   const [message, setMessage] = useState('');
   const [complete, setComplete] = useState(lesson.completed);
-  async function load() {
-    setMessage('Requesting playback…');
-    try {
-      setSession(await get<{ url: string; posterUrl: string | null }>(`${endpoint}/playback`));
-      setMessage('');
-    } catch {
-      setMessage('Could not open video. Check your course access and try again.');
-    }
+  useEffect(() => {
+    if (!request) return;
+    let current = true;
+    void get<Playback>(`${endpoint}/playback`).then((grant) => {
+      if (current) setSession(grant);
+    }).catch(() => {
+      if (current) setMessage('Could not open video. Check your course access and try again.');
+    }).finally(() => {
+      if (current) setLoading(false);
+    });
+    return () => { current = false; };
+  }, [endpoint, request]);
+
+  function load() {
+    setMessage('');
+    setLoading(true);
+    setRequest((value) => value + 1);
   }
   async function save(mark: boolean, seconds: number) {
     try {
@@ -152,13 +310,27 @@ function LessonPlayer({ endpoint, lesson, student = false }: { endpoint: string;
       setMessage('Could not save progress. Try again.');
     }
   }
-  return <section className="workspace-panel">
-    <h2>Private video</h2>
-    {!session ? <button type="button" onClick={() => void load()}>Load video</button> :
-      <video ref={video} controls preload="metadata" src={session.url} poster={session.posterUrl ?? undefined} aria-label={lesson.title}
+  return <div className={autoPlay ? 'teacher-inline-player' : 'workspace-panel'}>
+    {!autoPlay && <h2>Private video</h2>}
+    {loading ? <p role="status">Opening video…</p> : !session ?
+      <button type="button" onClick={load}>{request ? 'Try playback again' : 'Load video'}</button> :
+      <video ref={video} {...privateVideoControls} controls preload={autoPlay ? 'auto' : 'metadata'} src={session.url}
+        poster={session.posterUrl ?? undefined} aria-label={lesson.title}
         style={{ width: '100%', maxHeight: '70vh' }}
         onLoadedMetadata={(event) => {
-          if (student && lesson.seconds < event.currentTarget.duration) event.currentTarget.currentTime = lesson.seconds;
+          const element = event.currentTarget;
+          if (student && lesson.seconds < element.duration) element.currentTime = lesson.seconds;
+          if (autoPlay) void element.play().catch(async (error: unknown) => {
+            if (!(error instanceof DOMException) || error.name !== 'NotAllowedError') return;
+            element.muted = true;
+            try {
+              await element.play();
+              setMessage('Playing muted. Use the player to turn on sound.');
+            } catch {
+              element.muted = false;
+              setMessage('Press Play in the video player to start.');
+            }
+          });
         }}
         onPause={(event) => { if (student) void save(false, event.currentTarget.currentTime); }}
         onEnded={(event) => { if (student) void save(true, event.currentTarget.currentTime); }}
@@ -166,5 +338,5 @@ function LessonPlayer({ endpoint, lesson, student = false }: { endpoint: string;
     {student && <p>{complete ? <Pill tone="positive">Completed</Pill> :
       <button type="button" onClick={() => void save(true, video.current?.currentTime ?? lesson.seconds)}>Mark complete</button>}</p>}
     <p role="status">{message}</p>
-  </section>;
+  </div>;
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, postForm, put } from '../identity/api';
 import { Load, PageHeading, Pill } from './course-ui';
+import { CourseProgressCharts } from './ProgressCharts';
 
 type Quiz = { id: number; title: string; durationMinutes: number; maxAttempts: number; opensAt: string;
   closesAt: string; published: boolean; version: number };
@@ -30,10 +31,8 @@ export function Assessments({ course, teacher }: { course: string; teacher: bool
   const base = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
   return <>
     <PageHeading title="Course assessments"><a className="button-outline" href={base}>Back to course</a></PageHeading>
-    {!teacher && <Load<{ lessons: number; completed: number }> endpoint={`${base}/progress`}>{(stats) =>
-      <section className="workspace-panel"><h2>Lesson progress</h2>
-        <p>{stats.completed} of {stats.lessons} published lessons completed.</p></section>}</Load>}
-    <section className="workspace-panel">
+    {!teacher && <CourseProgressCharts course={course} />}
+    <section id="quizzes" className="workspace-panel">
       <header className="panel-heading"><h2>Quizzes</h2>
         {teacher && <a href={`${base}/quizzes/new`}>Create quiz</a>}</header>
       <Load<Quiz[]> endpoint={`${base}/quizzes`}>{(items) => !items.length ? <p>No quizzes yet.</p>
@@ -47,7 +46,7 @@ export function Assessments({ course, teacher }: { course: string; teacher: bool
             }} />}
         </li>)}</ul>}</Load>
     </section>
-    <section className="workspace-panel">
+    <section id="assignments" className="workspace-panel">
       <h2>Assignments</h2>
       {teacher && <details><summary>Create assignment</summary>
         <AuthForm label="Save assignment draft" onSubmit={async (f) => {

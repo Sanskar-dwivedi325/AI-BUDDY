@@ -5,6 +5,7 @@ import { IdentityPage } from './identity/IdentityPages';
 import { Workspace } from './identity/Workspace';
 import { PublicCourses } from './courses/CoursePages';
 import { PublicCertificate } from './courses/AcademicPages';
+import { SiteFooter } from './SiteFooter';
 import './style.css';
 import './courses/workspace.css';
 
@@ -44,8 +45,9 @@ const path = location.pathname === '/' ? '/login' : location.pathname.replace(/\
 const publicCourses = /^\/courses(?:\/\d+)?$/.test(path);
 const workspaceRoute = /^\/(student|teacher|admin)(?:\/|$)/.test(path)
   || path === '/account/security' || path === '/notifications';
-createRoot(root).render(<StrictMode>{
-  path === '/health' ? <Foundation /> : publicCourses ? <PublicCourses path={path} />
+createRoot(root).render(<StrictMode>
+  {path === '/health' ? <Foundation /> : publicCourses ? <PublicCourses path={path} />
     : path === '/certificates/verify' ? <PublicCertificate />
-    : workspaceRoute ? <Workspace path={path} /> : <IdentityPage path={path} />
-}</StrictMode>);
+    : workspaceRoute ? <Workspace path={path} /> : <IdentityPage path={path} />}
+  <SiteFooter path={path} />
+</StrictMode>);

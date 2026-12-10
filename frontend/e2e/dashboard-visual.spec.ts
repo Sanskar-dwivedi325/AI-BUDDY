@@ -31,6 +31,7 @@ for (const fixture of roles) {
     } }));
     await page.route(`**/api/v1/${fixture.role}/dashboard`, (route) => route.fulfill({ json: {
       courses: 3, students: 88, teachers: 12,
+      studentMetrics: fixture.role === 'student' ? { lessonsCompleted: 4, present: 5, absent: 1 } : null,
       recentCourses: mockCourses.map((course) => ({ ...course, status: 'PUBLISHED', enrollmentOpen: true,
         enrolled: fixture.role === 'student', enrolledCount: fixture.role === 'student' ? null : 24 })),
       recentTeachers: [
@@ -40,6 +41,11 @@ for (const fixture of roles) {
       ],
       activity: [{ action: 'TEACHER_ASSIGNED', courseTitle: 'Machine Learning Foundations', occurredAt: '2026-12-09T08:00:00Z' }],
     } }));
+    if (fixture.role === 'student') {
+      await page.route(`**/api/v1/student/courses/${mockCourses[0].id}/progress`, route => route.fulfill({ json: {
+        lessons: 7, completed: 4, quizzes: 4, quizzesSubmitted: 2, present: 5, absent: 1,
+      } }));
+    }
     for (const [width, height] of [[1600, 1000], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       await page.goto(`/${fixture.role}`);

@@ -21,6 +21,7 @@ class CommunityController {
     private static final String COURSE="/{role:student|teacher}/courses/{course}";
     record NewThread(@NotBlank @Size(max=160) String title,@NotBlank @Size(max=4000) String body) {}
     record Text(@NotBlank @Size(max=4000) String body) {}
+    record ReadConversation(@NotNull @Min(1) Long through) {}
     record Reason(@NotBlank @Size(max=1000) String reason) {}
     record Decision(@NotNull Boolean hide,@NotBlank @Size(max=1000) String reason) {}
     record Question(@NotNull StudyAssistant.Mode mode,@Min(1) Long courseId,@NotBlank @Size(max=1500) String question) {}
@@ -112,10 +113,22 @@ class CommunityController {
         community.send(course,user.id(),teacher(role),peer,input.body());
     }
 
+    @PostMapping(COURSE+"/messages/{peer}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void readConversation(@PathVariable String role,@PathVariable long course,@PathVariable long peer,
+                          @AuthenticationPrincipal SessionIdentity user,@Valid @RequestBody ReadConversation input) {
+        community.readConversation(course,user.id(),teacher(role),peer,input.through());
+    }
+
     @GetMapping("/notifications")
     List<CommunityService.Notice> notifications(@AuthenticationPrincipal SessionIdentity user,
                                                  @RequestParam(defaultValue="0") @Min(0) long before) {
         return community.notices(user.id(),before);
+    }
+
+    @GetMapping("/notifications/unread")
+    Map<String,Boolean> unread(@AuthenticationPrincipal SessionIdentity user) {
+        return Map.of("unread",community.hasUnread(user.id()));
     }
 
     @PostMapping("/notifications/{id}/read")

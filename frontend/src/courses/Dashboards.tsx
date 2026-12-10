@@ -3,12 +3,14 @@ import type { Profile } from '../identity/api';
 import { Cover, CourseCards, courseHref, CourseRows, humanStatus, Load, PageHeading, Pill } from './course-ui';
 import type { Course, Person } from './course-ui';
 import { initials } from './WorkspaceShell';
+import { CourseProgressCharts } from './ProgressCharts';
 
 type Dashboard = {
   courses: number; students: number | null; teachers: number | null; recentCourses: Course[];
   recentTeachers: Person[]; activity: { action: string; courseTitle: string; occurredAt: string }[];
   upcomingLecture: { courseId: number; courseTitle: string; title: string;
     beginsAt: string; durationMinutes: number } | null;
+  studentMetrics: { lessonsCompleted: number; present: number; absent: number } | null;
 };
 
 const activityLabel: Record<string, string> = {
@@ -17,6 +19,7 @@ const activityLabel: Record<string, string> = {
   STUDENT_ENROLLED: 'Student enrolled', ENROLLMENT_REVOKED: 'Enrollment revoked',
   ENROLLMENT_RESTORED: 'Enrollment restored',
 };
+const studentDashboardRefreshMs = 20_000;
 
 function Metrics({ values }: { values: [string, string, number | string | null][] }) {
   return <dl className="dashboard-metrics">{values.map(([icon, label, value]) => <div key={label}>
@@ -35,11 +38,15 @@ function Deferred({ title, message }: { title: string; message: string }) {
 
 export function DashboardPage({ profile }: { profile: Profile }) {
   const endpoint = `/${profile.role.toLowerCase()}/dashboard`;
-  return <Load<Dashboard> endpoint={endpoint} loading="Loading your dashboard…">{(data) => {
+  return <Load<Dashboard> endpoint={endpoint} loading="Loading your dashboard…"
+    refreshMs={profile.role === 'STUDENT' ? studentDashboardRefreshMs : undefined}>{(data) => {
     if (profile.role === 'ADMIN') return <AdminDashboard data={data} />;
     const teacher = profile.role === 'TEACHER';
     const first = data.recentCourses[0];
     const myCourses = teacher ? '/teacher/courses' : '/student/courses';
+    const progress = data.studentMetrics;
+    const marked = progress ? progress.present + progress.absent : 0;
+    const attendance = !progress ? null : marked ? `${Math.round(progress.present * 100 / marked)}%` : 'No marks';
     return <>
       <PageHeading title={teacher ? 'Your teaching day' : `Welcome back, ${profile.name.split(/\s+/)[0]}`}
         description={teacher ? `${profile.name} · Your courses and upcoming lectures` : 'A little progress, every day.'}>
@@ -48,7 +55,8 @@ export function DashboardPage({ profile }: { profile: Profile }) {
       </PageHeading>
       <Metrics values={teacher
         ? [['▤', 'Assigned courses', data.courses], ['♙', 'Students', data.students], ['▦', 'Lectures today', null]]
-        : [['▤', 'Enrolled courses', data.courses], ['◇', 'Lessons completed', null], ['▦', 'Attendance', null]]} />
+        : [['▤', 'Enrolled courses', data.courses], ['◇', 'Lessons completed', progress?.lessonsCompleted ?? null],
+          ['▦', 'Attendance', attendance]]} />
       <div className="dashboard-grid">
         <section className="dashboard-hero">
           <div>
@@ -61,7 +69,10 @@ export function DashboardPage({ profile }: { profile: Profile }) {
           </div>
           <Cover course={first ?? { cover: 'LEARNING' }} />
         </section>
-        {teacher ? <Deferred title="Course attendance" message="Attendance is not available yet." />
+        {teacher ? <Panel title="Course attendance" className="dashboard-shortcut">
+            <p className="muted">Review published attendance or upload marks for a live lecture.</p>
+            <a className="button-outline" href="/teacher/attendance">Open attendance</a>
+          </Panel>
           : <Panel title="Upcoming live">
             {data.upcomingLecture ? <>
               <h3>{data.upcomingLecture.title}</h3>
@@ -83,6 +94,8 @@ export function DashboardPage({ profile }: { profile: Profile }) {
           <Deferred title={teacher ? 'Student work' : 'Due next'} message="No assignments available." />
         </div>
       </div>
+      {!teacher && first && <div className="dashboard-progress"><CourseProgressCharts course={String(first.id)}
+        courseTitle={first.title} refreshMs={studentDashboardRefreshMs} /></div>}
     </>;
   }}</Load>;
 }

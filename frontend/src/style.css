@@ -8,6 +8,55 @@ body {
   margin: 0;
 }
 
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.site-footer {
+  margin-top: auto;
+  border-top: 1px solid #e5dce0;
+  background: #f6eaee;
+}
+
+.site-footer-inner {
+  max-width: 93rem;
+  margin-inline: auto;
+  padding: .85rem clamp(1rem, 3vw, 3rem);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem 1.5rem;
+}
+
+.site-footer-brand {
+  color: #64213a;
+  font-weight: 700;
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem 1.25rem;
+}
+
+.site-footer a {
+  display: inline-block;
+  padding: .4rem .65rem;
+  font-size: .92rem;
+}
+
+.site-info > section {
+  padding-block: 1rem;
+  border-top: 1px solid #e5dce0;
+}
+
+.site-info > section:last-child { padding-bottom: 0; }
+.site-info h2 { margin: 0; font-size: 1.12rem; }
+.site-info p { margin: .35rem 0 .55rem; }
+
 .foundation {
   max-width: 36rem;
   margin: 10vh auto 0;
@@ -72,6 +121,17 @@ a {
 .identity-page.centered {
   display: block;
   max-width: 42rem;
+  width: calc(100% - 2rem);
+  box-sizing: border-box;
+}
+
+.certificate-art {
+  display: block;
+  width: 100%;
+  height: clamp(8rem, 24vw, 13rem);
+  object-fit: cover;
+  border-radius: .65rem;
+  margin-bottom: 1.15rem;
 }
 
 .identity-aside, .identity-card {
@@ -190,14 +250,25 @@ input:not([type='checkbox']) {
   color: #861238;
 }
 
-.button-outline {
+.button-outline, .site-footer nav a, .workspace-actions > a:not([class]), .page-heading > a:not([class]) {
   display: inline-block;
   padding: 0.45rem 0.75rem;
-  border: 1px solid #a80f42;
+  border: 1px solid #e6c2d0;
   border-radius: 0.5rem;
-  color: #861238;
-  background: #fff;
+  color: #731331;
+  background: #f7e3eb;
   text-decoration: none;
+}
+
+.button-outline:hover, .site-footer nav a:hover, .workspace-actions > a:not([class]):hover,
+.page-heading > a:not([class]):hover {
+  background: #731331;
+  color: #fff;
+}
+
+.site-footer nav a[aria-current='page'], .identity-header .workspace-actions .button-outline {
+  background: #861238;
+  color: #fff;
 }
 
 .teacher-list {

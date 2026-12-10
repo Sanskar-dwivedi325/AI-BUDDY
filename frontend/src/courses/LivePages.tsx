@@ -3,6 +3,7 @@ import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, postForm, put } from '../identity/api';
 import { CourseCards, Load, PageHeading, Pill } from './course-ui';
 import type { Course } from './course-ui';
+import { ProgressBar } from './ProgressCharts';
 
 type Lecture = { id: number; title: string; beginsAt: string; durationMinutes: number;
   status: string; zoomConnected: boolean; joinConfigured: boolean };
@@ -182,9 +183,13 @@ function Published({ endpoint }: { endpoint: string }) {
     <h2>Published attendance</h2>
     {error ? <p role="alert">{error}</p> : !marks ? <p role="status">Loading attendance…</p>
       : !marks.length ? <p>No attendance records to show.</p>
-        : <table className="workspace-table"><thead><tr><th>Student</th><th>Status</th></tr></thead>
+        : <><div className="progress-grid attendance-chart">
+          <ProgressBar label="Present" count={marks.filter(mark => mark.status === 'PRESENT').length} total={marks.length} />
+          <ProgressBar label="Absent" count={marks.filter(mark => mark.status === 'ABSENT').length} total={marks.length} />
+          <ProgressBar label="Unmarked" count={marks.filter(mark => mark.status === 'UNMARKED').length} total={marks.length} />
+        </div><table className="workspace-table"><thead><tr><th>Student</th><th>Status</th></tr></thead>
           <tbody>{marks.map((mark) => <tr key={mark.studentId}><td>{mark.name}</td><td>{mark.status.toLowerCase()}</td></tr>)}</tbody>
-        </table>}
+        </table></>}
   </section>;
 }
 

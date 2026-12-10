@@ -3,7 +3,7 @@ import { post, put } from '../identity/api';
 import type { Profile, Role } from '../identity/api';
 import { Cover, CourseCards, courseHref, humanStatus, Load, PageHeading, Paging, Pill } from './course-ui';
 import type { Course, Person } from './course-ui';
-import { LessonList, LessonRoute, TeacherVideos } from './LessonPages';
+import { LessonList, LessonRoute, StudentCourseViewer, TeacherVideos } from './LessonPages';
 import { AttendancePage, CourseLive, LectureRecordings, LiveCourses } from './LivePages';
 import { Assessments, QuizEditor, StudentAttempt } from './AssessmentPages';
 import { Certificates, Gradebook } from './AcademicPages';
@@ -38,7 +38,14 @@ function List({ endpoint, path, title, profile, pickCourse }: {
       {search && <a href={path}>Clear</a>}
     </form>
     <Load<Course[]> endpoint={query(endpoint, { q: search, before })}>{(courses) => <>
-      {role === 'ADMIN' && !pickCourse && courses.length
+      {!courses.length ? <section className="workspace-panel empty-panel">
+        <h2>{search ? 'No courses match your search' : path === '/student/courses'
+          ? 'You haven’t enrolled in a course yet' : 'No courses to show'}</h2>
+        {search ? <a href={path}>Clear filters</a>
+          : path === '/student/courses' ? <a href="/student/explore">Browse available courses</a>
+          : path === '/teacher/courses' ? <p>Courses appear here after an administrator assigns them to you.</p>
+          : null}
+      </section> : role === 'ADMIN' && !pickCourse
         ? <div className="workspace-panel table-scroll"><table className="workspace-table">
           <thead><tr><th scope="col">Code</th><th scope="col">Course</th><th scope="col">Category</th>
             <th scope="col">Enrolled</th><th scope="col">Status</th></tr></thead>
@@ -65,7 +72,7 @@ export function PublicCourses({ path }: { path: string }) {
         <a className="button-outline" href="/login">Sign in</a>
       </nav>
     </header>
-    <main className="workspace-main">
+    <main className="workspace-main workspace-inner-page">
       {id ? <Load<Course> endpoint={`/courses/${id}`}>{(course) => <Detail course={course} />}</Load>
         : <List path="/courses" endpoint="/courses" title="Find your next course" />}
     </main>
@@ -163,7 +170,7 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
 }
 
 function Detail({ course, role }: { course: Course; role?: Role }) {
-  const displayEnrollment = !role || role === 'STUDENT';
+  const displayEnrollment = !role;
   return <>
     <PageHeading title={course.title} description={`${course.code} · ${course.category}`}>
       {role === 'ADMIN' && course.status !== 'ARCHIVED' && <>
@@ -186,10 +193,10 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
       <a href={`/${role.toLowerCase()}/courses/${course.id}/messages`}>Messages</a>
       {role === 'STUDENT' && <a href={`/student/courses/${course.id}/assistant`}>AI study assistant</a>}
     </nav>}
-    <div className="dashboard-grid course-detail">
+    {role === 'STUDENT' ? <StudentCourseViewer course={course} /> : <div className="dashboard-grid course-detail">
       <section className="workspace-panel">
         <h2>Course overview</h2><p className="course-description">{course.description}</p>
-        {role === 'STUDENT' || role === 'TEACHER' ? <LessonList course={course.id} teacher={role === 'TEACHER'} />
+        {role === 'TEACHER' ? <LessonList course={course.id} teacher />
           : <><h2>Course curriculum</h2><p>Published lesson content is available to enrolled students.</p></>}
         {role === 'ADMIN' && course.status !== 'ARCHIVED' && <AuthForm label="Archive course" onSubmit={async () => {
           if (!confirm('Archive this course and remove it from the catalog and workspaces?')) return;
@@ -205,7 +212,7 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
           : <><Pill>{humanStatus(course.status)}</Pill><p>{course.enrolledCount ?? 0} enrolled students</p>
             <p>{course.enrollmentOpen ? 'Free enrollment open' : 'Enrollment closed'}</p></>}
       </section>
-    </div>
+    </div>}
   </>;
 }
 

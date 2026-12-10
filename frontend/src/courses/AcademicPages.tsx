@@ -3,6 +3,7 @@ import { AuthForm } from '../identity/AuthForm';
 import { IdentityLayout } from '../identity/IdentityPages';
 import { get, post, put } from '../identity/api';
 import { Load, PageHeading, Paging, Pill } from './course-ui';
+import certificateArtwork from '../assets/certificate-preview.png';
 
 type Certificate = { id: string; courseTitle: string; issuedAt: string; revoked: boolean };
 type Candidate = { id: number; name: string };
@@ -12,6 +13,7 @@ type Points = { studentId: number; studentName: string; assignmentMarks: number;
 export function PublicCertificate() {
   const [result, setResult] = useState<Certificate>();
   return <IdentityLayout title="Verify a certificate" intro="Check the certificate ID shown on the PDF." centered>
+    <img className="certificate-art" src={certificateArtwork} alt="" width={750} height={500} />
     <AuthForm label="Verify certificate" onSubmit={async (fields) => {
       setResult(undefined);
       setResult(await get<Certificate>(`/certificates/verify?id=${encodeURIComponent(String(fields.get('id')).trim())}`));

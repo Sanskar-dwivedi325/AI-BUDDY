@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 import com.aibuddy.lms.live.LiveLectures;
 
 @Service
@@ -33,11 +35,13 @@ public class AttendanceService {
     private final JdbcClient db;
     private final CourseAccess access;
     private final LiveLectures lectures;
+    private final CourseNotifications notifications;
 
-    AttendanceService(JdbcClient db, CourseAccess access, LiveLectures lectures) {
+    AttendanceService(JdbcClient db, CourseAccess access, LiveLectures lectures, CourseNotifications notifications) {
         this.db = db;
         this.access = access;
         this.lectures = lectures;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -110,6 +114,7 @@ public class AttendanceService {
         var active = new HashSet<>(roster(course, false).values());
         var matched = staged.stream().filter(row -> row.resolution().equals("MATCHED")).toList();
         if (matched.isEmpty()) throw conflict("No matched rows remain to publish.");
+        String title = lectureTitle(lecture);
         for (var row : matched) {
             if (!active.contains(row.studentId())) throw conflict("The roster changed. Re-upload and review.");
             int changed;
@@ -126,6 +131,10 @@ public class AttendanceService {
                         """).params(row.proposed(), lecture, row.studentId(), row.expected()).update();
             }
             if (changed != 1) throw conflict("Attendance changed. Re-upload and review.");
+            if (!Objects.requireNonNullElse(row.previous(), "UNMARKED").equals(row.proposed())) {
+                notifications.student(course, row.studentId(), "ATTENDANCE_UPDATED", "Attendance updated",
+                        title + " — " + row.proposed(), attendancePath(lecture));
+            }
         }
         db.sql("""
                 UPDATE attendance_imports SET state='PUBLISHED',version=version+1,published_at=CURRENT_TIMESTAMP(6) WHERE id=?
@@ -173,6 +182,8 @@ public class AttendanceService {
                 INSERT INTO attendance_corrections(lecture_id,student_id,old_status,requested_status,base_version,reason)
                 VALUES (?,?,?,?,?,?)
                 """).params(lecture,student,mark.status(),requested,mark.version(),reason.strip()).update();
+        notifications.teachers(course, "ATTENDANCE_REQUESTED", "Attendance correction requested",
+                lectureTitle(lecture), attendancePath(lecture));
     }
 
     List<Correction> corrections(long course,long lecture,long actor,boolean teacher) {
@@ -217,6 +228,17 @@ public class AttendanceService {
                 UPDATE attendance_corrections SET state=?,reviewer_id=?,reviewer_note=?,resolved_at=CURRENT_TIMESTAMP(6)
                 WHERE id=?
                 """).params(approve ? "APPROVED" : "REJECTED",teacher,note.strip(),id).update();
+        notifications.student(course, item.studentId(), "ATTENDANCE_DECIDED",
+                approve ? "Attendance correction approved" : "Attendance correction declined",
+                lectureTitle(lecture), attendancePath(lecture));
+    }
+
+    private String lectureTitle(long lecture) {
+        return db.sql("SELECT title FROM live_lectures WHERE id=?").param(lecture).query(String.class).single();
+    }
+
+    private static String attendancePath(long lecture) {
+        return "/live/" + lecture + "/attendance";
     }
 
     private void lockLecture(long lecture) {

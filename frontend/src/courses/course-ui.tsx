@@ -28,10 +28,11 @@ export function Cover({ course, className }: { course: Pick<Course, 'cover'>; cl
   return <img src={covers[course.cover]} alt="" className={className} />;
 }
 
-export function Load<T>({ endpoint, children, loading = 'Loading…' }: {
+export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs }: {
   endpoint: string;
   children: (data: T) => ReactNode;
   loading?: string;
+  refreshMs?: number;
 }) {
   const [result, setResult] = useState<{ endpoint: string; data?: T; error?: Error }>();
   const [attempt, setAttempt] = useState(0);
@@ -44,6 +45,18 @@ export function Load<T>({ endpoint, children, loading = 'Loading…' }: {
     });
     return () => { current = false; };
   }, [endpoint, attempt]);
+  useEffect(() => {
+    if (!refreshMs) return;
+    function refresh() {
+      if (!document.hidden) setAttempt((value) => value + 1);
+    }
+    const timer = window.setInterval(refresh, refreshMs);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [refreshMs]);
 
   if (!result || result.endpoint !== endpoint) return <p role="status" className="workspace-panel">{loading}</p>;
   if (result.error) {

@@ -13,6 +13,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.aibuddy.lms.community.CourseNotifications;
 
 import static com.aibuddy.lms.course.CourseModels.*;
 
@@ -32,9 +33,11 @@ public class CourseService {
               WHERE e.course_id = c.id AND e.revoked_at IS NULL AND u.status = 'ACTIVE')
             """;
     private final JdbcClient db;
+    private final CourseNotifications notifications;
 
-    public CourseService(JdbcClient db) {
+    public CourseService(JdbcClient db, CourseNotifications notifications) {
         this.db = db;
+        this.notifications = notifications;
     }
 
     List<Course> list(Scope scope, Long actor, long before, String query) {
@@ -138,6 +141,7 @@ public class CourseService {
                     INSERT INTO teacher_courses (course_id, teacher_id) VALUES (?, ?)
                     ON DUPLICATE KEY UPDATE revoked_at = NULL, assigned_at = CURRENT_TIMESTAMP(6)
                     """).params(courseId, teacherId).update();
+            notifications.assigned(courseId, teacherId);
         } else if (db.sql("""
                 UPDATE teacher_courses SET revoked_at = CURRENT_TIMESTAMP(6)
                 WHERE course_id = ? AND teacher_id = ? AND revoked_at IS NULL
@@ -249,7 +253,7 @@ public class CourseService {
             case STUDENT -> new Dashboard(count("""
                     SELECT COUNT(*) FROM enrollments e JOIN courses c ON c.id=e.course_id
                     WHERE e.student_id=? AND e.revoked_at IS NULL AND c.status='PUBLISHED'
-                    """, actor), null, null, sample, List.of(), List.of(), nextStudentLecture(actor));
+                    """, actor), null, null, sample, List.of(), List.of(), nextStudentLecture(actor), studentMetrics(actor));
             case TEACHER -> new Dashboard(count("""
                     SELECT COUNT(*) FROM teacher_courses t JOIN courses c ON c.id=t.course_id
                     WHERE t.teacher_id=? AND t.revoked_at IS NULL AND c.status<>'ARCHIVED'
@@ -259,7 +263,7 @@ public class CourseService {
                     JOIN enrollments e ON e.course_id=c.id AND e.revoked_at IS NULL
                     JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
                     WHERE t.teacher_id=? AND t.revoked_at IS NULL
-                    """, actor), null, sample, List.of(), List.of(), null);
+                    """, actor), null, sample, List.of(), List.of(), null, null);
             case ADMIN -> new Dashboard(count("SELECT COUNT(*) FROM courses WHERE status <> 'ARCHIVED'"),
                     count("SELECT COUNT(*) FROM users WHERE role='STUDENT' AND status='ACTIVE'"),
                     count("SELECT COUNT(*) FROM users WHERE role='TEACHER' AND status='ACTIVE'"),
@@ -273,9 +277,31 @@ public class CourseService {
                             SELECT a.action, c.title, a.occurred_at FROM course_activity a
                             JOIN courses c ON c.id=a.course_id ORDER BY a.id DESC LIMIT 4
                             """).query((row, index) -> new Activity(row.getString("action"), row.getString("title"),
-                            row.getTimestamp("occurred_at").toInstant())).list(), null);
+                            row.getTimestamp("occurred_at").toInstant())).list(), null, null);
             case PUBLIC -> throw new IllegalArgumentException("No public dashboard.");
         };
+    }
+
+    private StudentMetrics studentMetrics(long student) {
+        return db.sql("""
+                WITH active_courses AS (
+                    SELECT e.course_id FROM enrollments e JOIN courses c ON c.id=e.course_id
+                    WHERE e.student_id=:student AND e.revoked_at IS NULL AND c.status='PUBLISHED'
+                ), completion AS (
+                    SELECT COUNT(*) AS completed FROM lesson_progress p
+                    JOIN lessons l ON l.id=p.lesson_id JOIN active_courses c ON c.course_id=l.course_id
+                    WHERE p.student_id=:student AND p.completed_at IS NOT NULL
+                      AND l.kind='LESSON' AND l.published_at IS NOT NULL AND l.deleted_at IS NULL
+                ), attendance AS (
+                    SELECT COUNT(CASE WHEN a.status='PRESENT' THEN 1 END) AS present_count,
+                           COUNT(CASE WHEN a.status='ABSENT' THEN 1 END) AS absent_count
+                    FROM attendance_records a JOIN live_lectures l ON l.id=a.lecture_id
+                    JOIN active_courses c ON c.course_id=l.course_id
+                    WHERE a.student_id=:student AND l.status<>'CANCELLED'
+                )
+                SELECT completed,present_count,absent_count FROM completion CROSS JOIN attendance
+                """).param("student",student).query((row,index)->new StudentMetrics(row.getLong("completed"),
+                row.getLong("present_count"),row.getLong("absent_count"))).single();
     }
 
     private UpcomingLecture nextStudentLecture(long student) {
