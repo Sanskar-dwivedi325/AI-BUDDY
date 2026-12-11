@@ -8,7 +8,12 @@ import { AttendancePage, CourseLive, LectureRecordings, LiveCourses } from './Li
 import { Assessments, QuizEditor, StudentAttempt } from './AssessmentPages';
 import { Certificates, Gradebook } from './AcademicPages';
 import { CommunityCourses, CommunityReports, CourseAssistant, CourseForum, CourseMessages } from './CommunityPages';
-import logo from '../assets/ai-buddy-logo-reference.png';
+import logo from '../assets/ai-buddy-logo-transparent.png';
+import { CourseAnalytics, CoursePeople, TeacherWorkload } from './AnalyticsPages';
+import { TeacherSupport } from './TeacherSupport';
+import { PopularCourses } from './CourseCarousel';
+import { ThemeToggle } from '../ThemeToggle';
+import { IdentityLayout } from '../identity/IdentityPages';
 
 const params = new URLSearchParams(location.search);
 const search = (params.get('q') ?? '').slice(0, 160);
@@ -49,8 +54,8 @@ function List({ endpoint, path, title, profile, pickCourse }: {
         ? <div className="workspace-panel table-scroll"><table className="workspace-table">
           <thead><tr><th scope="col">Code</th><th scope="col">Course</th><th scope="col">Category</th>
             <th scope="col">Enrolled</th><th scope="col">Status</th></tr></thead>
-          <tbody>{courses.map((course) => <tr key={course.id}>
-            <td>{course.code}</td><td><a href={courseHref(course, role)}>{course.title}</a></td>
+          <tbody>{courses.map((course) => <tr className="clickable-course-row" key={course.id}>
+            <td>{course.code}</td><td><a className="stretched-course-link" href={courseHref(course, role)}>{course.title}</a></td>
             <td>{course.category}</td><td>{course.enrolledCount}</td><td><Pill>{humanStatus(course.status)}</Pill></td>
           </tr>)}</tbody>
         </table></div>
@@ -63,13 +68,14 @@ function List({ endpoint, path, title, profile, pickCourse }: {
 }
 
 export function PublicCourses({ path }: { path: string }) {
+  if (path === '/') return <IdentityLayout title="Popular courses" catalog><PopularCourses /></IdentityLayout>;
   const id = /^\/courses\/(\d+)$/.exec(path)?.[1];
   return <div className="public-courses">
     <header className="identity-header">
-      <a href="/courses"><img src={logo} alt="AI Buddy" /></a>
+      <a href="/"><img src={logo} alt="AI Buddy" /></a>
       <nav className="workspace-actions" aria-label="Public navigation">
         <a href="/courses">Courses</a><a href="/certificates/verify">Verify certificate</a>
-        <a className="button-outline" href="/login">Sign in</a>
+        <a className="button-outline" href="/login">Sign in</a><ThemeToggle />
       </nav>
     </header>
     <main className="workspace-main workspace-inner-page">
@@ -82,6 +88,11 @@ export function PublicCourses({ path }: { path: string }) {
 export function CourseRoute({ path, profile }: { path: string; profile: Profile }) {
   const { role } = profile;
   const base = `/${role.toLowerCase()}/courses`;
+  if (path === '/student/teachers') return <CoursePeople scope="student" />;
+  if (path === '/teacher/students') return <CoursePeople scope="teacher" />;
+  if (path === '/teacher/support' || path === '/admin/support') return <TeacherSupport admin={role === 'ADMIN'} />;
+  const analysis = /^\/(teacher|admin)\/courses\/(\d+)\/analytics$/.exec(path);
+  if (analysis && role !== 'STUDENT') return <CourseAnalytics scope={role === 'ADMIN' ? 'admin' : 'teacher'} course={analysis[2]} />;
   if (path === '/admin/community/reports') return <CommunityReports />;
   const coursePicker = /^\/(student|teacher)\/(messages|discussions|assistant)$/.exec(path);
   if (coursePicker && (coursePicker[2] !== 'assistant' || role === 'STUDENT')) {
@@ -153,6 +164,7 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
       <a className="button-outline" href="/admin/teachers/assign-courses">Assign courses</a>
     </PageHeading>
     <section className="workspace-panel"><h2>Teacher account</h2><Pill>{humanStatus(person.status)}</Pill></section>
+    <TeacherWorkload teacher={person.id} />
   </>}</Load>;
 
   const match = /^\/(?:student|teacher|admin)\/courses\/(\d+)(?:\/(edit|teachers|students|enroll))?$/.exec(path);
@@ -178,6 +190,8 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
         <a className="button-outline" href={`/admin/courses/${course.id}/teachers`}>Assign teachers</a>
       </>}
       {role === 'TEACHER' && <a className="workspace-button" href={`/teacher/courses/${course.id}/students`}>View students</a>}
+      {(role === 'TEACHER' || role === 'ADMIN') && course.status === 'PUBLISHED' && <a className="button-outline"
+        href={`/${role.toLowerCase()}/courses/${course.id}/analytics`}>Course analysis</a>}
       {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
         href={`/${role.toLowerCase()}/courses/${course.id}/live`}>Live lectures</a>}
       {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
@@ -299,11 +313,13 @@ function Roster({ course }: { course: Course }) {
   return <>
     <PageHeading title="Course students" description={`${course.code} · ${course.title}`}>
       <a className="button-outline" href={courseHref(course, 'TEACHER')}>Back to course</a>
+      {course.status === 'PUBLISHED' && <a className="button-outline" href={`/teacher/courses/${course.id}/analytics`}>Student analysis</a>}
     </PageHeading>
-    <Load<Person[]> endpoint={query(path, { after })}>{(rows) => <>
+    <PeopleSearch path={path} />
+    <Load<Person[]> endpoint={query(path, { after, q: search })}>{(rows) => <>
       <PeopleTable rows={rows} />
-      <Paging previous={after !== '0' ? path : undefined}
-        next={rows.length === 24 ? query(path, { after: String(rows.at(-1)!.id) }) : undefined} />
+      <Paging previous={after !== '0' ? query(path, { q: search }) : undefined}
+        next={rows.length === 24 ? query(path, { q: search, after: String(rows.at(-1)!.id) }) : undefined} />
     </>}</Load>
   </>;
 }
@@ -312,12 +328,21 @@ function Students() {
   const path = '/admin/students';
   return <>
     <PageHeading title="Students" />
-    <Load<Person[]> endpoint={query(path, { after })}>{(rows) => <>
+    <PeopleSearch path={path} />
+    <Load<Person[]> endpoint={query(path, { after, q: search })}>{(rows) => <>
       <PeopleTable rows={rows} admin />
-      <Paging previous={after !== '0' ? path : undefined}
-        next={rows.length === 24 ? query(path, { after: String(rows.at(-1)!.id) }) : undefined} />
+      <Paging previous={after !== '0' ? query(path, { q: search }) : undefined}
+        next={rows.length === 24 ? query(path, { q: search, after: String(rows.at(-1)!.id) }) : undefined} />
     </>}</Load>
   </>;
+}
+
+function PeopleSearch({ path }: { path: string }) {
+  return <form className="catalog-filter" action={path} role="search">
+    <label>Search by student name, email, or ID<input name="q" type="search" maxLength={160} defaultValue={search} /></label>
+    <button type="submit">Search</button>
+    {search && <a href={path}>Clear</a>}
+  </form>;
 }
 
 function PeopleTable({ rows, admin = false }: { rows: Person[]; admin?: boolean }) {

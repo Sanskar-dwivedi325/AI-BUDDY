@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,6 +29,7 @@ public class AttendanceService {
                long expected) {}
     record Preview(long id, long lectureId, long version, String state, List<Row> rows) {}
     record Mark(long studentId, String name, String status) {}
+    record ManualMark(long studentId, String status) {}
     record Correction(long id,long studentId,String studentName,String previous,String requested,String reason,
                       String state,String reviewerNote,long baseVersion) {}
     private record State(long id, long lecture, long version, String state) {}
@@ -47,7 +49,33 @@ public class AttendanceService {
     @Transactional
     public Preview stage(long course, long lecture, long teacher, byte[] file) {
         check(course, lecture, teacher);
-        var workbook = AttendanceWorkbook.parse(file);
+        return stageRows(course, lecture, teacher, AttendanceWorkbook.parse(file));
+    }
+
+    @Transactional
+    public Preview stageManual(long course, long lecture, long teacher, List<ManualMark> submitted) {
+        check(course, lecture, teacher);
+        return stageRows(course, lecture, teacher, new AttendanceWorkbook.Parsed(false,
+                IntStream.range(0, submitted.size()).mapToObj(index -> {
+                    var mark = submitted.get(index);
+                    return new AttendanceWorkbook.Entry(index + 1, Long.toString(mark.studentId()), mark.status(), null);
+                }).toList()));
+    }
+
+    List<Mark> manualRoster(long course, long lecture, long teacher, long after, String query) {
+        check(course, lecture, teacher);
+        return db.sql("""
+                SELECT u.id,u.full_name,COALESCE(a.status,'UNMARKED')
+                FROM enrollments e JOIN users u ON u.id=e.student_id AND u.status='ACTIVE' AND u.role='STUDENT'
+                LEFT JOIN attendance_records a ON a.student_id=u.id AND a.lecture_id=:lecture
+                WHERE e.course_id=:course AND e.revoked_at IS NULL AND u.id>:after
+                    AND LOCATE(LOWER(:query),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
+                ORDER BY u.id LIMIT 50
+                """).param("lecture", lecture).param("course", course).param("after", after).param("query", query.strip())
+                .query((row, index) -> new Mark(row.getLong(1),row.getString(2),row.getString(3))).list();
+    }
+
+    private Preview stageRows(long course, long lecture, long teacher, AttendanceWorkbook.Parsed workbook) {
         var roster = roster(course, workbook.email());
         var marks = new HashMap<Long, Previous>();
         db.sql("SELECT student_id,status,version FROM attendance_records WHERE lecture_id=?").param(lecture)

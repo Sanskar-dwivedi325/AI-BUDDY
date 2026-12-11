@@ -31,7 +31,10 @@ for (const fixture of roles) {
     } }));
     await page.route(`**/api/v1/${fixture.role}/dashboard`, (route) => route.fulfill({ json: {
       courses: 3, students: 88, teachers: 12,
-      studentMetrics: fixture.role === 'student' ? { lessonsCompleted: 4, present: 5, absent: 1 } : null,
+      studentMetrics: fixture.role === 'student' ? { lessonsCompleted: 4, present: 5, absent: 1,
+        weeklyActivity: [0, 1, 2, 0, 1, 0, 0].map((lessonsCompleted, index) => ({
+          date: `2026-12-${21 + index}`, lessonsCompleted,
+        })) } : null,
       recentCourses: mockCourses.map((course) => ({ ...course, status: 'PUBLISHED', enrollmentOpen: true,
         enrolled: fixture.role === 'student', enrolledCount: fixture.role === 'student' ? null : 24 })),
       recentTeachers: [
@@ -41,6 +44,18 @@ for (const fixture of roles) {
       ],
       activity: [{ action: 'TEACHER_ASSIGNED', courseTitle: 'Machine Learning Foundations', occurredAt: '2026-12-09T08:00:00Z' }],
     } }));
+    const contact = fixture.role === 'student' ? { id: 201, name: 'Meera Shah' } : { id: 301, name: 'Course Student' };
+    await page.route(`**/api/v1/${fixture.role}/dashboard/contacts`, route => route.fulfill({ json: [
+      { ...contact, courseId: 701, courseTitle: 'Machine Learning Foundations', hasPhoto: false },
+    ] }));
+    if (fixture.role !== 'student') {
+      await page.route(`**/api/v1/${fixture.role}/analytics`, route => route.fulfill({ json: {
+        metrics: { students: 4, present: 6, absent: 2, unmarked: 2, completedLessons: 8, lessons: 16,
+          submittedQuizzes: 3, quizzes: 4, submittedAssignments: 3, releasedAssignments: 2,
+          assignments: 4, averageQuizPercent: 78, averageAssignmentPercent: 85 },
+        teaching: fixture.role === 'admin' ? { assigned: 5, unassigned: 2 } : null,
+      } }));
+    }
     if (fixture.role === 'student') {
       await page.route(`**/api/v1/student/courses/${mockCourses[0].id}/progress`, route => route.fulfill({ json: {
         lessons: 7, completed: 4, quizzes: 4, quizzesSubmitted: 2, present: 5, absent: 1,
@@ -50,11 +65,26 @@ for (const fixture of roles) {
       await page.setViewportSize({ width, height });
       await page.goto(`/${fixture.role}`);
       await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'AI Buddy' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'AI Buddy', exact: true })).toBeVisible();
+      const contactLink = page.getByRole('link', { name: new RegExp(contact.name + ' Machine Learning Foundations') });
+      await expect(contactLink).toHaveAttribute('href', fixture.role === 'student'
+        ? '/student/courses/701/messages?with=201' : `/${fixture.role}/courses/701/analytics?student=301`);
+      if (fixture.role !== 'student') {
+        await expect(page.getByRole('figure', { name: 'Quiz submissions' })).toContainText('Average best score: 78%');
+        await expect(page.getByRole('figure', { name: 'Assignments' })).toContainText('Average released score: 85%');
+        if (fixture.role === 'admin') await expect(page.getByRole('figure', { name: 'Teacher coverage' })).toBeVisible();
+        await page.getByRole('region', { name: 'Learning analysis' })
+          .screenshot({ path: info.outputPath(`analysis-${width}x${height}.png`) });
+      }
       await page.screenshot({ path: info.outputPath(`page-${fixture.page}-${width}x${height}.png`) });
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    if (fixture.role === 'student') {
+      const carousel = page.getByRole('region', { name: 'My courses carousel' });
+      await carousel.getByRole('button', { name: 'Next enrolled course' }).click();
+      await expect.poll(() => carousel.locator('.student-course-track').evaluate(track => track.scrollLeft)).toBeGreaterThan(0);
+    }
   });
 }

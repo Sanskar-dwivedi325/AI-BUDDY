@@ -2,9 +2,16 @@ package com.aibuddy.lms.course;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -42,6 +49,11 @@ public class CourseService {
 
     List<Course> list(Scope scope, Long actor, long before, String query) {
         return list(scope, actor, before, query, PAGE_SIZE);
+    }
+
+    List<Course> popular(Long actor) {
+        return courses(Scope.PUBLIC, actor, "ORDER BY " + STUDENT_COUNT + " DESC,c.id DESC LIMIT 8")
+                .query(CourseService::course).list();
     }
 
     private List<Course> list(Scope scope, Long actor, long before, String query, int limit) {
@@ -203,14 +215,15 @@ public class CourseService {
     }
 
     @Transactional(readOnly = true)
-    public List<Person> roster(long teacher, long courseId, long after) {
+    public List<Person> roster(long teacher, long courseId, long after, String query) {
         detail(Scope.TEACHER, teacher, courseId);
         return db.sql("""
                 SELECT u.id,u.full_name,u.email,u.status,0 AS course_count
                 FROM enrollments e JOIN users u ON u.id = e.student_id
                 WHERE e.course_id = ? AND e.revoked_at IS NULL AND u.status = 'ACTIVE' AND u.id > ?
+                    AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
                 ORDER BY u.id LIMIT 24
-                """).params(courseId, after).query(CourseService::person).list();
+                """).params(courseId, after, query.strip()).query(CourseService::person).list();
     }
 
     List<Enrollment> enrollments() {
@@ -231,13 +244,15 @@ public class CourseService {
                         row.getString("state"))).list();
     }
 
-    List<Person> students(long after) {
+    List<Person> students(long after, String query) {
         return db.sql("""
                 SELECT u.id,u.full_name,u.email,u.status,(SELECT COUNT(*) FROM enrollments e
                 JOIN courses c ON c.id = e.course_id AND c.status = 'PUBLISHED'
                 WHERE e.student_id = u.id AND e.revoked_at IS NULL) AS course_count
-                FROM users u WHERE u.role = 'STUDENT' AND u.id > ? ORDER BY u.id LIMIT 24
-                """).param(after).query(CourseService::person).list();
+                FROM users u WHERE u.role = 'STUDENT' AND u.id > ?
+                    AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
+                ORDER BY u.id LIMIT 24
+                """).params(after, query.strip()).query(CourseService::person).list();
     }
 
     Person person(long id, String role) {
@@ -283,6 +298,7 @@ public class CourseService {
     }
 
     private StudentMetrics studentMetrics(long student) {
+        var weeklyActivity = weeklyActivity(student);
         return db.sql("""
                 WITH active_courses AS (
                     SELECT e.course_id FROM enrollments e JOIN courses c ON c.id=e.course_id
@@ -301,7 +317,26 @@ public class CourseService {
                 )
                 SELECT completed,present_count,absent_count FROM completion CROSS JOIN attendance
                 """).param("student",student).query((row,index)->new StudentMetrics(row.getLong("completed"),
-                row.getLong("present_count"),row.getLong("absent_count"))).single();
+                row.getLong("present_count"),row.getLong("absent_count"),weeklyActivity)).single();
+    }
+
+    private List<DailyActivity> weeklyActivity(long student) {
+        var monday = LocalDate.now(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        var nextMonday = monday.plusWeeks(1);
+        var counts = db.sql("""
+                SELECT p.completed_at FROM lesson_progress p
+                JOIN lessons l ON l.id=p.lesson_id
+                JOIN courses c ON c.id=l.course_id AND c.status='PUBLISHED'
+                WHERE p.student_id=:actor AND p.completed_at>=:start AND p.completed_at<:end
+                  AND l.kind='LESSON' AND l.published_at IS NOT NULL AND l.deleted_at IS NULL
+                  AND
+                """ + ACTIVE_ENROLLMENT)
+                .param("actor", student)
+                .param("start", Timestamp.from(monday.atStartOfDay().toInstant(ZoneOffset.UTC)))
+                .param("end", Timestamp.from(nextMonday.atStartOfDay().toInstant(ZoneOffset.UTC)))
+                .query((row, index) -> row.getTimestamp("completed_at").toInstant().atOffset(ZoneOffset.UTC).toLocalDate())
+                .list().stream().collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+        return monday.datesUntil(nextMonday).map(day -> new DailyActivity(day, counts.getOrDefault(day, 0L))).toList();
     }
 
     private UpcomingLecture nextStudentLecture(long student) {

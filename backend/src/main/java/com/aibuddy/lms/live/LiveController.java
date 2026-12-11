@@ -45,6 +45,12 @@ class LiveController {
         return lectures.adminList(course);
     }
 
+    @GetMapping("/{scope:student|teacher|admin}/attendance/lectures")
+    List<LiveLectures.AttendanceLecture> attendanceLectures(@PathVariable String scope,
+                                                          @AuthenticationPrincipal SessionIdentity actor) {
+        return lectures.attendanceLectures(scope, actor.id());
+    }
+
     @PostMapping(TEACHER + "/{id}/host")
     LiveLectures.Link host(@PathVariable long course, @PathVariable long id,
                            @AuthenticationPrincipal SessionIdentity teacher) {

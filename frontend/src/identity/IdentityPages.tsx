@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import logo from '../assets/ai-buddy-logo-reference.png';
+import logo from '../assets/ai-buddy-logo-transparent.png';
 import illustration from '../assets/course-ml-reference.png';
 import { AuthForm, confirmedPassword, EmailField, NameField, PasswordFields } from './AuthForm';
 import { homeFor, post } from './api';
 import type { Profile } from './api';
+import { ThemeToggle } from '../ThemeToggle';
 
 const verificationEmailKey = 'ai-buddy-verification-email';
-const linkPaths = ['/verify-email', '/activate-teacher', '/reset-password'];
+const linkPaths = ['/verify-email', '/activate-teacher', '/activate-admin', '/reset-password'];
 function tokenFromLocation(path: string) {
   if (!linkPaths.includes(path)) return null;
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -16,21 +17,23 @@ function tokenFromLocation(path: string) {
 
 type LayoutProps = {
   title: string;
-  intro: string;
+  intro?: string;
   children: ReactNode;
   centered?: boolean;
+  catalog?: boolean;
 };
 
-export function IdentityLayout({ title, intro, children, centered = false }: LayoutProps) {
+export function IdentityLayout({ title, intro, children, centered = false, catalog = false }: LayoutProps) {
   return (
     <>
       <header className="identity-header">
-        <a href="/login"><img src={logo} alt="AI Buddy" /></a>
+        <a href="/"><img src={logo} alt="AI Buddy" /></a>
         <nav className="workspace-actions" aria-label="Account">
-          <a href="/courses">Courses</a><a className="button-outline" href="/login">Sign in</a>
+          <a href="/courses">Courses</a>{catalog && <a href="/certificates/verify">Verify certificate</a>}
+          <a className="button-outline" href="/login">Sign in</a><ThemeToggle />
         </nav>
       </header>
-      <main className={centered ? 'identity-page centered' : 'identity-page'}>
+      <main className={centered ? 'identity-page centered' : catalog ? 'identity-page catalog-landing' : 'identity-page'}>
         {!centered && <aside className="identity-aside" aria-label="AI Buddy">
           <img className="aside-logo" src={logo} alt="" />
           <p className="aside-title">Learn at your pace.</p>
@@ -39,7 +42,7 @@ export function IdentityLayout({ title, intro, children, centered = false }: Lay
         </aside>}
         <section className="identity-card" aria-labelledby="identity-title">
           <h1 id="identity-title">{title}</h1>
-          <p className="intro">{intro}</p>
+          {intro && <p className="intro">{intro}</p>}
           {children}
         </section>
       </main>
@@ -66,14 +69,21 @@ export function IdentityPage({ path }: { path: string }) {
       return <IdentityLayout title="Welcome back" intro="Sign in to your AI Buddy workspace.">
         <AuthForm label="Sign in" onSubmit={async (f) => {
           const profile = await post<Profile>('/auth/login', { email: f.get('email'), password: f.get('password') });
-          location.assign(homeFor(profile.role));
+          if (profile.displacedDevice) sessionStorage.setItem('ai-buddy-displaced-device', profile.displacedDevice);
+          else sessionStorage.removeItem('ai-buddy-displaced-device');
+          const next = new URLSearchParams(location.search).get('next');
+          location.assign(profile.role === 'STUDENT' && next && /^\/student\/courses\/\d+\/enroll$/.test(next)
+            ? next : homeFor(profile.role));
         }}>
+          {new URLSearchParams(location.search).get('session') === 'ended' &&
+            <p role="status">Your session ended. Sign in again to continue.</p>}
           <EmailField />
           <label>Password<input type="password" name="password" autoComplete="current-password" maxLength={72}
             placeholder="Enter password"
             required /></label>
           <p className="form-links"><a href="/forgot-password">Forgot password?</a>
-            <a href="/register">New student? Create an account</a></p>
+            <a href="/register">New student? Create an account</a>
+            <a href="/courses">Browse courses</a></p>
         </AuthForm>
       </IdentityLayout>;
     case '/register':
@@ -110,6 +120,22 @@ export function IdentityPage({ path }: { path: string }) {
       return passwordLinkPage(false, token);
     case '/activate-teacher':
       return passwordLinkPage(true, token);
+    case '/activate-admin':
+      return <IdentityLayout title="Activate administrator account"
+        intro={token ? 'Enter the temporary password from your invitation, then choose a different password.'
+          : 'Open the one-time link in your administrator invitation. If it has expired, ask an administrator to resend it.'}>
+        {token && <AuthForm label="Activate administrator account" onSubmit={async fields => {
+          await post('/auth/activate-admin', {
+            token, temporaryPassword: fields.get('temporaryPassword'), password: confirmedPassword(fields),
+          });
+          location.assign('/login');
+        }}>
+          <label>Temporary password<input type="password" autoComplete="current-password" name="temporaryPassword"
+            maxLength={72} required /></label>
+          <PasswordFields firstLabel="New password" />
+        </AuthForm>}
+        <p className="form-links"><a href="/login">Back to sign in</a></p>
+      </IdentityLayout>;
     case '/terms':
       return <IdentityLayout title="Terms of use"
         intro="This development site is for fictional test accounts only. Do not enter personal information."

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, postForm, put } from '../identity/api';
-import { CourseCards, Load, PageHeading, Pill } from './course-ui';
+import { CourseCards, Load, PageHeading, Paging, Pill } from './course-ui';
 import type { Course } from './course-ui';
-import { ProgressBar } from './ProgressCharts';
+import { uploadCourseVideo, VideoFileField, videoFile } from './LessonPages';
 
 type Lecture = { id: number; title: string; beginsAt: string; durationMinutes: number;
   status: string; zoomConnected: boolean; joinConfigured: boolean };
@@ -14,24 +14,51 @@ type Preview = { id: number; version: number; state: string; rows: {
   row: number; identifier: string; previous: string | null; proposed: string | null; resolution: string; issue: string | null;
 }[] };
 type Scope = 'teacher' | 'student' | 'admin';
+type AttendanceLecture = Pick<Lecture, 'id' | 'title' | 'beginsAt' | 'durationMinutes' | 'status'> & {
+  courseId: number; courseTitle: string;
+};
 
 export function LiveCourses({ scope, attendance }: { scope: Scope; attendance: boolean }) {
   return <>
     <PageHeading title={attendance ? 'Attendance' : 'Live lectures'} description="Choose a course to continue." />
+    {attendance && <section className="lecture-attendance-section">
+      <h2>Recent lectures</h2>
+      <Load<AttendanceLecture[]> endpoint={`/${scope}/attendance/lectures`}>{items =>
+        <AttendanceLectureCards items={items} scope={scope} />}</Load>
+    </section>}
     <Load<Course[]> endpoint={`/${scope}/courses`}>{(courses) => <CourseCards courses={courses}
-      link={(course) => `/${scope}/courses/${course.id}/live`} />}</Load>
+      link={(course) => `/${scope}/courses/${course.id}/live${attendance ? '?view=attendance' : ''}`} />}</Load>
   </>;
+}
+
+function AttendanceLectureCards({ items, scope }: { items: AttendanceLecture[]; scope: Scope }) {
+  if (!items.length) return <p className="workspace-panel">No lectures to show.</p>;
+  return <div className="course-grid">{items.map(lecture =>
+    <a className="workspace-panel attendance-lecture-card" key={lecture.id}
+      href={`/${scope}/courses/${lecture.courseId}/live/${lecture.id}/attendance`}>
+      <strong>{lecture.title}</strong>
+      {lecture.courseTitle && <span>{lecture.courseTitle}</span>}
+      <span><time dateTime={lecture.beginsAt}>{new Date(lecture.beginsAt).toLocaleString()}</time> · {lecture.durationMinutes} min</span>
+      <span><Pill>{lecture.status.toLowerCase()}</Pill></span>
+      <span>View attendance →</span>
+    </a>)}</div>;
 }
 
 export function CourseLive({ course, scope }: { course: string; scope: Scope }) {
   const path = `/${scope}/courses/${course}/live`;
   const canTeach = scope === 'teacher';
+  const attendance = new URLSearchParams(location.search).get('view') === 'attendance';
   const [link, setLink] = useState<{ id: number; url: string }>();
+  if (attendance) return <>
+    <PageHeading title="Lecture attendance"><a className="button-outline" href={`/${scope}/attendance`}>All attendance</a></PageHeading>
+    <Load<Lecture[]> endpoint={path}>{items => <AttendanceLectureCards scope={scope}
+      items={items.map(lecture => ({ ...lecture, courseId: Number(course), courseTitle: '' }))} />}</Load>
+  </>;
   async function getLink(lecture: Lecture) {
     const grant = canTeach ? await post<{ url: string }>(`${path}/${lecture.id}/host`)
       : await get<{ url: string }>(`${path}/${lecture.id}/join`);
     setLink({ id: lecture.id, url: grant.url });
-    return canTeach ? 'Host link ready.' : 'Attendee link ready.';
+    return canTeach && lecture.zoomConnected ? 'Host link ready.' : 'Meeting link ready.';
   }
   return <>
     <PageHeading title="Live lectures"><a className="button-outline" href={`/${scope}/courses/${course}`}>Back to course</a></PageHeading>
@@ -43,7 +70,6 @@ export function CourseLive({ course, scope }: { course: string; scope: Scope }) 
         await post(path, {
           title: f.get('title'), description: f.get('description'), beginsAt: starts.toISOString(),
           durationMinutes: Number(f.get('duration')), manualJoinUrl: f.get('join'),
-          createInZoom: f.has('zoom'), cloudRecording: f.has('record'),
         });
         location.reload();
       }}>
@@ -51,9 +77,8 @@ export function CourseLive({ course, scope }: { course: string; scope: Scope }) 
         <label>Description<textarea name="description" maxLength={4000} /></label>
         <label>Start time (your local time)<input name="starts" type="datetime-local" required /></label>
         <label>Duration in minutes<input name="duration" type="number" min={5} max={480} defaultValue={60} required /></label>
-        <label>Manual Zoom attendee URL (optional)<input name="join" type="url" maxLength={2048} /></label>
-        <label className="checkbox"><input name="zoom" type="checkbox" />Create in Zoom (configured host only)</label>
-        <label className="checkbox"><input name="record" type="checkbox" />Request Zoom cloud recording</label>
+        <label>Meeting link<input name="join" type="url" maxLength={2048} required placeholder="https://…" /></label>
+        <p className="muted">Use a Zoom, Google Meet, or Microsoft Teams join link.</p>
       </AuthForm>
     </section>}
     <Load<Lecture[]> endpoint={path}>{(items) => !items.length ? <p className="workspace-panel">No lectures scheduled.</p>
@@ -61,16 +86,46 @@ export function CourseLive({ course, scope }: { course: string; scope: Scope }) 
         <h2>{lecture.title}</h2>
         <p><time dateTime={lecture.beginsAt}>{new Date(lecture.beginsAt).toLocaleString()}</time> · {lecture.durationMinutes} min</p>
         <p><Pill>{lecture.status.toLowerCase()}</Pill></p>
-        {(canTeach ? lecture.zoomConnected : scope === 'student' && lecture.joinConfigured) && <AuthForm
-          label={canTeach ? 'Request host access' : 'Get attendee link'} onSubmit={() => getLink(lecture)} />}
-        {link?.id === lecture.id && <p><a href={link.url} target="_blank" rel="noreferrer">Open in Zoom</a></p>}
+        {scope !== 'admin' && (lecture.joinConfigured || canTeach && lecture.zoomConnected) && <AuthForm
+          label={canTeach && lecture.zoomConnected ? 'Request host access' : 'Get meeting link'} onSubmit={() => getLink(lecture)} />}
+        {link?.id === lecture.id && <p><a href={link.url} target="_blank" rel="noreferrer">Open meeting link</a></p>}
         <p><a href={`${path}/${lecture.id}/attendance`}>Attendance</a></p>
-        {scope !== 'admin' && <a href={`${path}/${lecture.id}/recordings`}>Recordings</a>}
+        {scope !== 'admin' && <LectureVideo course={course} lecture={lecture} teacher={canTeach} />}
       </article>)}</div>}</Load>
   </>;
 }
 
 type Recording = { id: number; title: string; status: string };
+
+function LectureVideo({ course, lecture, teacher }: { course: string; lecture: Lecture; teacher: boolean }) {
+  const base = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
+  const endpoint = `${base}/live/${lecture.id}/recordings`;
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<number>();
+  const [revision, setRevision] = useState(0);
+  return <details className="lecture-video" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{teacher ? 'Upload or manage lecture video' : 'Lecture video'}</summary>
+    {open && <>
+      {teacher && <AuthForm label="Upload lecture video" onSubmit={async fields => {
+        const file = videoFile(fields);
+        const id = draft ?? (await post<{ id: number }>(endpoint, { title: lecture.title })).id;
+        setDraft(id);
+        const lessonPath = `${base}/lessons/${id}`;
+        await uploadCourseVideo(lessonPath, file);
+        setDraft(undefined);
+        setRevision(value => value + 1);
+        return 'Video uploaded. Open it to publish after processing.';
+      }}><VideoFileField required /></AuthForm>}
+      <Load<Recording[]> key={revision} endpoint={endpoint} refreshMs={5000}>{items => items.length ? <ul className="lesson-card-list">
+        {items.map(item => <li key={item.id}><a href={`${base}/lessons/${item.id}`}>
+          <span aria-hidden="true">▶</span><div><strong>{item.title}</strong>
+          {teacher && <Pill>{item.status.toLowerCase()}</Pill>}</div>
+        </a></li>)}
+      </ul> : <p>No lecture videos available.</p>}</Load>
+      {draft && <a href={`${base}/lessons/${draft}`}>Open saved video draft</a>}
+    </>}
+  </details>;
+}
 
 export function LectureRecordings({ course, lecture, teacher }: { course: string; lecture: string; teacher: boolean }) {
   const base = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
@@ -98,8 +153,16 @@ export function AttendancePage({ scope, course, lecture, importId }: {
   if (importId) return <Load<Preview> endpoint={`${base}/imports/${importId}`}>{(preview) =>
     <AttendanceReview base={base} starting={preview} />}</Load>;
   return <>
-    <PageHeading title="Lecture attendance"><a className="button-outline" href={`/${scope}/courses/${course}/live`}>Back to lectures</a></PageHeading>
-    {scope === 'teacher' && <section className="workspace-panel edit-panel">
+    <PageHeading title="Lecture attendance">
+      <a className="button-outline" href={`/${scope}/courses/${course}/live?view=attendance`}>Back to lectures</a>
+      {scope === 'teacher' && <>
+        <a className="workspace-button" href="#mark-attendance">Mark online</a>
+        <a className="button-outline" href="#import-attendance">Import Excel</a>
+      </>}
+    </PageHeading>
+    <Published endpoint={base} />
+    {scope === 'teacher' && <ManualAttendance base={base} />}
+    {scope === 'teacher' && <section id="import-attendance" className="workspace-panel edit-panel">
       <h2>Import attendance from Excel</h2>
       <p>Use one sheet with <code>student_id</code> or verified <code>email</code> and <code>status</code> headers.
         Missing students are left unchanged.</p>
@@ -110,11 +173,46 @@ export function AttendancePage({ scope, course, lecture, importId }: {
         <label>XLSX file<input type="file" name="file" accept=".xlsx" required /></label>
       </AuthForm>
     </section>}
-    <Published endpoint={base} />
     {scope !== 'admin' && <Corrections endpoint={`${base}/corrections`} teacher={scope === 'teacher'} />}
   </>;
 }
 
+function ManualAttendance({ base }: { base: string }) {
+  const params = new URLSearchParams(location.search);
+  const query = params.get('q')?.slice(0, 160) ?? '';
+  const after = params.get('after') ?? '0';
+  const endpoint = `${base}/manual`;
+  return <section id="mark-attendance" className="workspace-panel manual-attendance">
+    <h2>Mark attendance online</h2>
+    <p className="muted">Select changes, then review before publishing. Unchanged rows are not submitted.</p>
+    <form className="catalog-filter" action={base} role="search">
+      <label>Search attendance roster<input type="search" name="q" maxLength={160} defaultValue={query} /></label>
+      <button type="submit">Search</button>
+    </form>
+    <Load<Mark[]> endpoint={`${endpoint}?${new URLSearchParams({ q: query, after })}`}>{marks => <>
+      {!marks.length ? <p>No students match this search.</p> : <AuthForm label="Review selected marks" onSubmit={async fields => {
+        const rows = marks.flatMap(mark => {
+          const status = fields.get(String(mark.studentId));
+          return status && status !== mark.status ? [{ studentId: mark.studentId, status }] : [];
+        });
+        if (!rows.length) throw new ApiError(400, 'Select at least one change to review.');
+        const review = await post<Preview>(endpoint, { marks: rows });
+        location.assign(`${base}/imports/${review.id}`);
+      }}>
+        <div className="table-scroll attendance-roster" tabIndex={0} role="region" aria-label="Students to mark"><table className="workspace-table">
+          <thead><tr><th scope="col">Student</th><th scope="col">Mark</th></tr></thead>
+          <tbody>{marks.map(mark => <tr key={mark.studentId}><td>{mark.name}</td><td>
+            <select aria-label={`Mark for ${mark.name} (${mark.studentId})`} name={String(mark.studentId)} defaultValue={mark.status}>
+              <option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="UNMARKED">Unmarked</option>
+            </select>
+          </td></tr>)}</tbody>
+        </table></div>
+      </AuthForm>}
+      <Paging previous={after !== '0' ? `${base}?${new URLSearchParams({ q: query })}` : undefined}
+        next={marks.length === 50 ? `${base}?${new URLSearchParams({ q: query, after: String(marks.at(-1)!.studentId) })}` : undefined} />
+    </>}</Load>
+  </section>;
+}
 function Corrections({ endpoint, teacher }: { endpoint: string; teacher: boolean }) {
   return <section className="workspace-panel edit-panel">
     <h2>Attendance corrections</h2>
@@ -183,14 +281,34 @@ function Published({ endpoint }: { endpoint: string }) {
     <h2>Published attendance</h2>
     {error ? <p role="alert">{error}</p> : !marks ? <p role="status">Loading attendance…</p>
       : !marks.length ? <p>No attendance records to show.</p>
-        : <><div className="progress-grid attendance-chart">
-          <ProgressBar label="Present" count={marks.filter(mark => mark.status === 'PRESENT').length} total={marks.length} />
-          <ProgressBar label="Absent" count={marks.filter(mark => mark.status === 'ABSENT').length} total={marks.length} />
-          <ProgressBar label="Unmarked" count={marks.filter(mark => mark.status === 'UNMARKED').length} total={marks.length} />
-        </div><table className="workspace-table"><thead><tr><th>Student</th><th>Status</th></tr></thead>
+        : <><AttendanceChart marks={marks} />
+        <div className="table-scroll attendance-roster" tabIndex={0} role="region" aria-label="Published student marks">
+        <table className="workspace-table"><thead><tr><th scope="col">Student</th><th scope="col">Status</th></tr></thead>
           <tbody>{marks.map((mark) => <tr key={mark.studentId}><td>{mark.name}</td><td>{mark.status.toLowerCase()}</td></tr>)}</tbody>
-        </table></>}
+        </table></div></>}
   </section>;
+}
+
+function AttendanceChart({ marks }: { marks: Mark[] }) {
+  const total = marks.length;
+  const present = marks.filter(mark => mark.status === 'PRESENT').length;
+  const absent = marks.filter(mark => mark.status === 'ABSENT').length;
+  const unmarked = marks.filter(mark => mark.status === 'UNMARKED').length;
+  const presentEnd = present / total * 100;
+  const absentEnd = (present + absent) / total * 100;
+  return <figure className="attendance-chart" aria-label="Attendance breakdown">
+    <div className="attendance-ring" style={{
+      background: `conic-gradient(var(--present) 0 ${presentEnd}%, var(--absent) ${presentEnd}% ${absentEnd}%, var(--unmarked) ${absentEnd}% 100%)`,
+    }}>
+      <div className="attendance-ring-center"><strong>{total}</strong><span>{total === 1 ? 'student' : 'students'}</span></div>
+    </div>
+    <dl className="attendance-legend">{([
+      ['Present', present], ['Absent', absent], ['Unmarked', unmarked],
+    ] as const).map(([label, count]) => <div key={label} data-status={label.toLowerCase()}>
+      <dt>{label}</dt>
+      <dd><strong>{count}</strong><span>{Math.round(count / total * 100)}%</span></dd>
+    </div>)}</dl>
+  </figure>;
 }
 
 function AttendanceReview({ base, starting }: { base: string; starting: Preview }) {
@@ -213,7 +331,7 @@ function AttendanceReview({ base, starting }: { base: string; starting: Preview 
             }} />}</td>
         </tr>)}</tbody>
       </table>
-      {review.state === 'REVIEW' && (unresolved ? <p role="status">Exclude flagged rows or upload a corrected workbook.</p>
+      {review.state === 'REVIEW' && (unresolved ? <p role="status">Exclude flagged rows or return to attendance and correct them.</p>
         : <AuthForm label="Publish attendance" onSubmit={async () => {
           setReview(await post<Preview>(`${endpoint}/publish`, { version: review.version }));
         }} />)}

@@ -50,22 +50,42 @@ class IdentityMail {
 
     @TransactionalEventListener
     void sendAfterCommit(IdentityService.IdentityEmail message) {
+        queue(() -> send(message));
+    }
+
+    @TransactionalEventListener
+    void sendAdminAfterCommit(IdentityService.AdminInvitationEmail event) {
+        queue(() -> {
+            URI link = origin.resolve("/activate-admin#token=" + event.rawToken());
+            deliver(event.recipient(), "Activate your AI Buddy administrator account",
+                    "Administrator email: " + event.recipient() + "\nTemporary password: " + event.temporaryPassword()
+                    + "\n\nOpen this one-time link and choose a different password before signing in:\n" + link
+                    + "\n\nThis invitation expires in " + IdentityStore.Purpose.INVITE.minutes + " minutes."
+                    + "\nIf you did not expect this message, ignore it.");
+        });
+    }
+
+    private void queue(Runnable delivery) {
         try {
-            executor.execute(() -> send(message));
+            executor.execute(delivery);
         } catch (TaskRejectedException ex) {
             LOG.warn("Identity mail queue is full; use the resend flow.");
         }
     }
 
     private void send(IdentityService.IdentityEmail event) {
-        var message = new SimpleMailMessage();
-        message.setFrom(from);
-        message.setTo(event.recipient());
-        message.setSubject(event.purpose().subject);
         URI link = origin.resolve(event.purpose().page + "#token=" + event.rawToken());
-        message.setText("Open this one-time link in AI Buddy:\n" + link
+        deliver(event.recipient(), event.purpose().subject, "Open this one-time link in AI Buddy:\n" + link
                 + "\n\nThis link expires in " + event.purpose().minutes + " minutes."
                 + "\nIf you did not expect this message, ignore it.");
+    }
+
+    private void deliver(String recipient, String subject, String body) {
+        var message = new SimpleMailMessage();
+        message.setFrom(from);
+        message.setTo(recipient);
+        message.setSubject(subject);
+        message.setText(body);
         try {
             sender.send(message);
         } catch (MailException ex) {

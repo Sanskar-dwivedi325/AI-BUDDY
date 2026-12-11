@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
+      let savedTheme;
+      try { savedTheme = localStorage.getItem('ai-buddy-theme'); } catch { /* Storage is optional. */ }
+      document.documentElement.dataset.theme =
+        savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : systemDark ? 'dark' : 'light';
+    </script>
     <title>AI Buddy</title>
   </head>
   <body>

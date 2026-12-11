@@ -29,13 +29,15 @@ class IdentityStore {
     }
 
     record Account(long id, String email, String name, String passwordHash,
-                   Role role, Status status, long authVersion) {}
+                   Role role, Status status, long authVersion, boolean hasPhoto) {}
+    record ContactProfile(String name, String email, String phone, String contactEmail, boolean hasPhoto) {}
 
-    private static final String ACCOUNT_FIELDS = "id, email, full_name, password_hash, role, status, auth_version";
+    private static final String ACCOUNT_FIELDS =
+            "id, email, full_name, password_hash, role, status, auth_version, profile_photo IS NOT NULL AS has_photo";
     private static final RowMapper<Account> ACCOUNT = (rs, row) -> new Account(
             rs.getLong("id"), rs.getString("email"), rs.getString("full_name"),
             rs.getString("password_hash"), Role.valueOf(rs.getString("role")),
-            Status.valueOf(rs.getString("status")), rs.getLong("auth_version"));
+            Status.valueOf(rs.getString("status")), rs.getLong("auth_version"), rs.getBoolean("has_photo"));
 
     private final JdbcClient db;
 
@@ -64,9 +66,42 @@ class IdentityStore {
                 .params(id, generation).query(ACCOUNT).optional();
     }
 
-    List<Account> teacherList(long afterId, int limit) {
+    Optional<ContactProfile> contactProfile(long id, long generation) {
+        return db.sql("""
+                SELECT full_name, email, contact_phone, contact_email, profile_photo IS NOT NULL AS has_photo
+                FROM users WHERE id = ? AND status = 'ACTIVE' AND auth_version = ?
+                """).params(id, generation).query((row, index) -> new ContactProfile(row.getString("full_name"),
+                row.getString("email"), row.getString("contact_phone"), row.getString("contact_email"),
+                row.getBoolean("has_photo"))).optional();
+    }
+
+    Optional<byte[]> profilePhoto(long id, long generation) {
+        return db.sql("""
+                SELECT profile_photo FROM users WHERE id = ? AND status = 'ACTIVE' AND auth_version = ?
+                AND profile_photo IS NOT NULL
+                """).params(id, generation).query((row, index) -> row.getBytes(1)).optional();
+    }
+
+    boolean updateContactProfile(long id, long generation, String name, String phone, String contactEmail,
+                                 byte[] photo, boolean removePhoto) {
+        return db.sql("""
+                UPDATE users SET full_name = :name, contact_phone = :phone, contact_email = :email,
+                    profile_photo = CASE WHEN :removePhoto THEN NULL ELSE COALESCE(:photo, profile_photo) END
+                WHERE id = :id AND status = 'ACTIVE' AND auth_version = :generation
+                """).param("name", name).param("phone", phone, Types.VARCHAR)
+                .param("email", contactEmail, Types.VARCHAR).param("photo", photo, Types.BLOB)
+                .param("removePhoto", removePhoto).param("id", id).param("generation", generation).update() == 1;
+    }
+
+    List<Account> teacherList(long afterId, int limit, String query) {
         return db.sql("SELECT " + ACCOUNT_FIELDS
-                        + " FROM users WHERE role = 'TEACHER' AND id > ? ORDER BY id LIMIT ?")
+                        + " FROM users WHERE role = 'TEACHER' AND id > ?"
+                        + " AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',full_name,email,id)))>0 ORDER BY id LIMIT ?")
+                .params(afterId, query.strip(), limit).query(ACCOUNT).list();
+    }
+
+    List<Account> adminList(long afterId, int limit) {
+        return db.sql("SELECT " + ACCOUNT_FIELDS + " FROM users WHERE role = 'ADMIN' AND id > ? ORDER BY id LIMIT ?")
                 .params(afterId, limit).query(ACCOUNT).list();
     }
 
@@ -115,13 +150,37 @@ class IdentityStore {
     }
 
     void updatePassword(long id, String hash) {
-        db.sql("UPDATE users SET password_hash = ?, auth_version = auth_version + 1 WHERE id = ?")
+        db.sql("""
+                UPDATE users SET password_hash=?,auth_version=auth_version+1,login_session_id=NULL,login_device=NULL
+                WHERE id=?
+                """)
                 .params(hash, id).update();
         revokeToken(id, Purpose.RESET);
     }
 
+    Optional<String> previousDevice(long id, String currentSession) {
+        return db.sql("""
+                SELECT u.login_device FROM users u JOIN SPRING_SESSION s ON s.SESSION_ID=u.login_session_id
+                WHERE u.id=:id AND u.login_device IS NOT NULL AND s.EXPIRY_TIME>:now
+                    AND (:currentSession IS NULL OR s.SESSION_ID<>:currentSession)
+                """).param("id", id).param("now", System.currentTimeMillis())
+                .param("currentSession", currentSession, Types.CHAR).query(String.class).optional();
+    }
+
+    void assignLoginSession(long id, String session, String device) {
+        db.sql("UPDATE users SET auth_version=auth_version+1,login_session_id=?,login_device=? WHERE id=?")
+                .params(session, device, id).update();
+    }
+
+    void replacePendingPassword(long id, String hash) {
+        db.sql("UPDATE users SET password_hash = ? WHERE id = ? AND status = 'PENDING'").params(hash, id).update();
+    }
+
     void disable(long id) {
-        db.sql("UPDATE users SET status = 'DISABLED', auth_version = auth_version + 1 WHERE id = ?")
+        db.sql("""
+                UPDATE users SET status='DISABLED',auth_version=auth_version+1,login_session_id=NULL,login_device=NULL
+                WHERE id=?
+                """)
                 .param(id).update();
         db.sql("DELETE FROM identity_tokens WHERE user_id = ?").param(id).update();
     }
@@ -129,6 +188,20 @@ class IdentityStore {
     boolean claimBootstrap() {
         return db.sql("UPDATE identity_bootstrap SET completed = TRUE WHERE id = 1 AND completed = FALSE")
                 .update() == 1;
+    }
+
+    Optional<Long> ownerId() {
+        return db.sql("SELECT owner_id FROM identity_bootstrap WHERE id = 1 AND owner_id IS NOT NULL")
+                .query(Long.class).optional();
+    }
+
+    Optional<Long> lockOwnerId() {
+        return db.sql("SELECT owner_id FROM identity_bootstrap WHERE id = 1 AND owner_id IS NOT NULL FOR UPDATE")
+                .query(Long.class).optional();
+    }
+
+    void designateOwner(long id) {
+        db.sql("UPDATE identity_bootstrap SET owner_id = ? WHERE id = 1 AND completed = TRUE").param(id).update();
     }
 
     void audit(Long actor, long subject, String event) {

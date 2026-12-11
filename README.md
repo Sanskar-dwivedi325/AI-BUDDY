@@ -8,7 +8,7 @@ AI Buddy is a browser-based learning management system for running courses, shar
 | --- | --- |
 | Student | Choose **Sign up**, verify your email, and sign in. Open **Browse courses** to find a published course and enroll. Open **My courses** to view lessons, schedules, attendance, assignments, and quizzes. Use your workspace to check messages and notifications. |
 | Teacher | Activate the invitation sent by an administrator and sign in. Open an assigned course to manage lessons, live classes, attendance, assessments, and course discussions. Teachers do not self-register. |
-| Administrator | Sign in to manage users and courses. Use **Register teacher** to send an invitation. Create and publish a course, then use **Assign teachers** on its course page. |
+| Administrator | Sign in to manage users and courses. Use **Register teacher** or **Manage administrators** to send invitations. Create and publish a course, then use **Assign teachers** on its course page. |
 
 ## Run locally
 
@@ -45,7 +45,7 @@ npm run dev
 
 ### Create the first local administrator
 
-There are no default accounts. From `backend`, build the JAR and run the one-time interactive bootstrap:
+There is no built-in password. From `backend`, build the JAR and run the one-time interactive bootstrap to create the protected owner:
 
 ```powershell
 .\mvnw.cmd -DskipTests package
@@ -53,6 +53,10 @@ java -jar target/lms-0.1.0-SNAPSHOT.jar bootstrap-admin --spring.profiles.active
 ```
 
 On Linux, replace `.\mvnw.cmd` with `bash ./mvnw`. Follow the prompts, then sign in and publish a course. The catalog is empty until a course is published.
+
+Set `AI_BUDDY_OWNER_EMAIL` in your local configuration to prefill the email prompt. The owner account is protected; only the owner can remove another administrator. Invited administrators cannot sign in until they use their expiring email link and temporary password to set a different password.
+
+For an existing installation, the original bootstrapped administrator remains the owner. If the installation needs a different owner, invite and activate that administrator first, then run the same bootstrap command with `--transfer-owner`. Enter the new owner's email and the current owner's password at the interactive prompts. Transfers are audited and are not available through the website.
 
 ### Enable local video processing
 

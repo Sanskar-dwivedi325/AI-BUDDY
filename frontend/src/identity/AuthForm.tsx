@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ApiError } from './api';
 
@@ -64,11 +64,12 @@ export function EmailField({ initial = '' }: { initial?: string }) {
 }
 
 export function PasswordFields({ firstLabel = 'Password' }: { firstLabel?: string }) {
+  const hint = useId();
   return (
     <>
       <label>{firstLabel}<input name="password" type="password" autoComplete="new-password" minLength={12}
-        maxLength={72} placeholder="At least 12 characters" aria-describedby="password-hint" required /></label>
-      <small id="password-hint">At least 12 characters.</small>
+        maxLength={72} placeholder="At least 12 characters" aria-describedby={hint} required /></label>
+      <small id={hint} className="password-hint">At least 12 characters.</small>
       <label>Confirm password<input name="confirm" type="password" autoComplete="new-password"
         maxLength={72} placeholder="Re-enter password" required /></label>
     </>

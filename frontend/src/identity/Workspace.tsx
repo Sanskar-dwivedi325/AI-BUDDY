@@ -8,6 +8,8 @@ import { DashboardPage } from '../courses/Dashboards';
 import { CourseRoute } from '../courses/CoursePages';
 import { PageHeading } from '../courses/course-ui';
 import { Notifications } from '../courses/CommunityPages';
+import { ProfilePage } from './ProfilePage';
+import { AdministratorDirectory } from './AdministratorDirectory';
 
 function requiredRole(path: string): Role | undefined {
   if (/^\/student(?:\/|$)/.test(path)) return 'STUDENT';
@@ -17,10 +19,11 @@ function requiredRole(path: string): Role | undefined {
 
 export function Workspace({ path }: { path: string }) {
   const role = requiredRole(path);
-  const shared = path === '/account/security';
   const [profile, setProfile] = useState<Profile>();
   const [failure, setFailure] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [displaced, setDisplaced] = useState(() => sessionStorage.getItem('ai-buddy-displaced-device'));
+  const signedIn = !!profile;
 
   useEffect(() => {
     let current = true;
@@ -29,11 +32,39 @@ export function Workspace({ path }: { path: string }) {
       if (current) setProfile(data);
     }).catch((error: unknown) => {
       if (!current) return;
-      if (error instanceof ApiError && error.status === 401) location.replace('/login');
+      if (error instanceof ApiError && error.status === 401) {
+        location.replace(/^\/student\/courses\/\d+\/enroll$/.test(path)
+          ? `/login?next=${encodeURIComponent(path)}` : '/login');
+      }
       else setFailure(error instanceof ApiError && error.status === 403 ? 'forbidden' : 'unavailable');
     });
     return () => { current = false; };
-  }, [role, attempt]);
+  }, [role, path, attempt]);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    function checkSession() {
+      if (document.hidden) return;
+      void get<Profile>(role ? `/${role.toLowerCase()}/session` : '/auth/me').catch((error: unknown) => {
+        if (active && error instanceof ApiError && error.status === 401) location.replace('/login?session=ended');
+      });
+    }
+    const interval = window.setInterval(checkSession, 10_000);
+    window.addEventListener('focus', checkSession);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkSession);
+    };
+  }, [role, signedIn]);
+
+  useEffect(() => {
+    if (!signedIn || !displaced) return;
+    sessionStorage.removeItem('ai-buddy-displaced-device');
+    const timer = window.setTimeout(() => setDisplaced(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [signedIn, displaced]);
 
   if (failure) return <IdentityLayout title={failure === 'forbidden' ? 'Access unavailable' : 'Service unavailable'}
     intro={failure === 'forbidden' ? 'Your account does not have access to this workspace.'
@@ -50,11 +81,19 @@ export function Workspace({ path }: { path: string }) {
 
   return <WorkspaceShell profile={profile} path={path}>
     {path === '/notifications' ? <Notifications />
-      : shared ? <AccountSecurity />
+      : path === '/account/profile' ? <ProfilePage profile={profile} onSaved={(name, hasPhoto) => {
+        setProfile({ ...profile, name, hasPhoto, photoVersion: Date.now() });
+      }} />
+      : path === '/account/security' ? <AccountSecurity />
+      : path === '/admin/administrators' ? <AdministratorDirectory />
       : path === '/admin/teachers/register' ? <TeacherInvitation />
       : path === '/admin/teachers' ? <TeacherDirectory />
         : path === homeFor(profile.role) ? <DashboardPage profile={profile} />
           : <CourseRoute path={path} profile={profile} />}
+    {displaced && <div className="session-toast" role="status">
+      Previous device ({displaced}) was signed out successfully.
+      <button type="button" aria-label="Dismiss notification" onClick={() => setDisplaced(null)}>×</button>
+    </div>}
   </WorkspaceShell>;
 }
 
@@ -89,13 +128,14 @@ function TeacherInvitation() {
 }
 
 function TeacherDirectory() {
+  const query = (new URLSearchParams(location.search).get('q') ?? '').slice(0, 160);
   const [rows, setRows] = useState<Profile[]>();
   const [cursor, setCursor] = useState(0);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
   useEffect(() => {
     let current = true;
-    void get<Profile[]>(`/admin/teachers?afterId=${cursor}`).then((teachers) => {
+    void get<Profile[]>(`/admin/teachers?${new URLSearchParams({ afterId: String(cursor), q: query })}`).then((teachers) => {
       if (current) setRows(teachers);
     }).catch((failure: unknown) => {
       if (!current) return;
@@ -103,13 +143,18 @@ function TeacherDirectory() {
       else setError('Unable to load teachers.');
     });
     return () => { current = false; };
-  }, [cursor, reload]);
+  }, [cursor, query, reload]);
 
   return <>
     <PageHeading title="Teachers" description="Manage teacher invitations and account access.">
       <a className="workspace-button" href="/admin/teachers/register">Register teacher</a>
       <a className="button-outline" href="/admin/teachers/assign-courses">Assign courses</a>
     </PageHeading>
+    <form className="catalog-filter" action="/admin/teachers" role="search">
+      <label>Search by teacher name, email, or ID<input name="q" type="search" maxLength={160} defaultValue={query} /></label>
+      <button type="submit">Search</button>
+      {query && <a href="/admin/teachers">Clear</a>}
+    </form>
     <section className="workspace-panel">
     {error ? <p role="alert">{error} <button type="button" onClick={() => {
       setError('');

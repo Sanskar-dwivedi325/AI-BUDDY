@@ -1,6 +1,8 @@
 package com.aibuddy.lms.course;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -31,7 +33,8 @@ final class CourseModels {
                       Instant enrolledAt, String status) {}
     record Activity(String action, String courseTitle, Instant occurredAt) {}
     record UpcomingLecture(long courseId, String courseTitle, String title, Instant beginsAt, int durationMinutes) {}
-    record StudentMetrics(long lessonsCompleted, long present, long absent) {}
+    record DailyActivity(LocalDate date, long lessonsCompleted) {}
+    record StudentMetrics(long lessonsCompleted, long present, long absent, List<DailyActivity> weeklyActivity) {}
     record Dashboard(long courses, Long students, Long teachers, java.util.List<Course> recentCourses,
                      java.util.List<Person> recentTeachers, java.util.List<Activity> activity,
                      UpcomingLecture upcomingLecture, StudentMetrics studentMetrics) {}

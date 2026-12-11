@@ -36,11 +36,12 @@ export function LessonList({ course, teacher }: { course: number; teacher: boole
       {teacher && <a className="button-outline" href={`${base}/lessons/new`}>Add lesson</a>}
     </header>
     <Load<Lesson[]> endpoint={`${base}/lessons?after=${encodeURIComponent(after)}`}>{(items) => <>
-      {items.length ? <ul>{items.map((lesson) => <li key={lesson.id}>
-        <a href={`${base}/lessons/${lesson.id}`}>{lesson.title}</a>{' '}
-        <Pill tone={lesson.completed ? 'positive' : ''}>
-          {teacher ? titleByState[lesson.status] : lesson.completed ? 'Completed' : 'Published'}
-        </Pill>
+      {items.length ? <ul className="lesson-card-list">{items.map((lesson, index) => <li key={lesson.id}>
+        <a href={`${base}/lessons/${lesson.id}`}><span className="lesson-choice-number" aria-hidden="true">{after === '0' ? index + 1 : '▶'}</span>
+          <div><strong>{lesson.title}</strong><Pill tone={lesson.completed ? 'positive' : ''}>
+            {teacher ? titleByState[lesson.status] : lesson.completed ? 'Completed' : 'Published'}
+          </Pill></div>
+        </a>
       </li>)}</ul> : <p>No lessons are available yet.</p>}
       <Paging previous={after === '0' ? undefined : base}
         next={items.length === 50 ? `${base}?lessonAfter=${items.at(-1)!.id}` : undefined} />
@@ -188,10 +189,7 @@ export function LessonRoute({ course, id, teacher }: { course: string; id: strin
   if (id === 'new' && teacher) return <>
     <PageHeading title="Create video lesson" />
     <section className="workspace-panel edit-panel">
-      <LessonFields onSave={async (input) => {
-        const lesson = await post<Lesson>(lessonPath, input);
-        location.assign(`${lessonPath}/${lesson.id}`);
-      }} />
+      <CreateLesson endpoint={lessonPath} />
       <a href={coursePath}>Back to course</a>
     </section>
   </>;
@@ -199,12 +197,33 @@ export function LessonRoute({ course, id, teacher }: { course: string; id: strin
     endpoint={`${lessonPath}/${id}`} coursePath={coursePath} teacher={teacher} />}</Load>;
 }
 
-function LessonFields({ lesson, onSave }: { lesson?: Lesson; onSave: (input: object) => Promise<void> }) {
-  return <AuthForm label={lesson ? 'Save changes' : 'Save draft'} onSubmit={async (fields) => {
+function CreateLesson({ endpoint }: { endpoint: string }) {
+  const [draft, setDraft] = useState<Lesson>();
+  return <>
+    <AuthForm label="Save draft" onSubmit={async fields => {
+      const file = videoFile(fields, false);
+      const input = { title: fields.get('title'), description: fields.get('description') };
+      const lesson = draft ? await put<Lesson>(`${endpoint}/${draft.id}`, { ...input, version: draft.version })
+        : await post<Lesson>(endpoint, input);
+      setDraft(lesson);
+      if (file) await uploadCourseVideo(`${endpoint}/${lesson.id}`, file);
+      location.assign(`${endpoint}/${lesson.id}`);
+    }}>
+      <label>Lesson title<input name="title" maxLength={160} required /></label>
+      <label>Description<textarea name="description" rows={4} maxLength={4000} /></label>
+      <VideoFileField />
+      <p className="muted">Choose a video to upload while saving, or leave it blank to save a draft.</p>
+    </AuthForm>
+    {draft && <p><a href={`${endpoint}/${draft.id}`}>Open saved draft</a></p>}
+  </>;
+}
+
+function LessonFields({ lesson, onSave }: { lesson: Lesson; onSave: (input: object) => Promise<void> }) {
+  return <AuthForm label="Save changes" onSubmit={async (fields) => {
     await onSave({ title: fields.get('title'), description: fields.get('description') });
   }}>
-    <label>Lesson title<input name="title" defaultValue={lesson?.title} maxLength={160} required /></label>
-    <label>Description<textarea name="description" rows={4} defaultValue={lesson?.description} maxLength={4000} /></label>
+    <label>Lesson title<input name="title" defaultValue={lesson.title} maxLength={160} required /></label>
+    <label>Description<textarea name="description" rows={4} defaultValue={lesson.description} maxLength={4000} /></label>
   </AuthForm>;
 }
 
@@ -257,21 +276,36 @@ function LessonDetail({ lesson: initialLesson, endpoint, coursePath, teacher }: 
 
 function VideoUpload({ endpoint }: { endpoint: string }) {
   return <AuthForm label="Upload video" onSubmit={async (fields) => {
-    const file = fields.get('video');
-    if (!(file instanceof File) || !file.size || file.size > 250 * 1024 * 1024) {
-      throw new ApiError(400, 'Choose an MP4 or MOV file under 250 MiB.');
-    }
-    const type = file.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
-    const grant = await post<{ id: number; url: string; contentType: string }>(`${endpoint}/uploads`,
-      { contentType: type, size: file.size });
-    const uploaded = await fetch(grant.url, { method: 'PUT', headers: { 'Content-Type': grant.contentType }, body: file });
-    if (!uploaded.ok) throw new ApiError(uploaded.status, 'Upload failed. Try again with a new upload.');
-    await post(`${endpoint}/uploads/${grant.id}/complete`);
+    await uploadCourseVideo(endpoint, videoFile(fields));
     location.reload();
   }}>
-    <label>Video file<input type="file" name="video" accept="video/mp4,video/quicktime,.mp4,.mov" required /></label>
-    <p>MP4 or MOV, up to 250 MiB.</p>
+    <VideoFileField required />
   </AuthForm>;
+}
+
+export function VideoFileField({ required = false }: { required?: boolean }) {
+  return <label>Video file (MP4 or MOV, up to 250 MiB)
+    <input type="file" name="video" accept="video/mp4,video/quicktime,.mp4,.mov" required={required} />
+  </label>;
+}
+
+export function videoFile(fields: FormData): File;
+export function videoFile(fields: FormData, required: false): File | null;
+export function videoFile(fields: FormData, required = true) {
+  const file = fields.get('video');
+  if (!required && (!(file instanceof File) || !file.name)) return null;
+  if (!(file instanceof File) || !file.size || file.size > 250 * 1024 * 1024 || !/\.(mp4|mov)$/i.test(file.name)) {
+    throw new ApiError(400, 'Choose an MP4 or MOV file up to 250 MiB.');
+  }
+  return file;
+}
+
+export async function uploadCourseVideo(endpoint: string, file: File) {
+  const contentType = /\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4';
+  const grant = await post<{ id: number; url: string; contentType: string }>(`${endpoint}/uploads`, { contentType, size: file.size });
+  const uploaded = await fetch(grant.url, { method: 'PUT', headers: { 'Content-Type': grant.contentType }, body: file });
+  if (!uploaded.ok) throw new ApiError(uploaded.status, 'Upload failed. Try again with a new upload.');
+  await post(`${endpoint}/uploads/${grant.id}/complete`);
 }
 
 function LessonPlayer({ endpoint, lesson, student = false, autoPlay = false }: {

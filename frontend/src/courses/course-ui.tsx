@@ -107,7 +107,7 @@ export function CourseCards({ courses, role, link }: {
       <Cover course={course} />
       <div>
         <p className="course-code">{course.code}</p>
-        <h3><a href={link?.(course) ?? courseHref(course, role)}>{course.title}</a></h3>
+        <h3><a className="stretched-course-link" href={link?.(course) ?? courseHref(course, role)}>{course.title}</a></h3>
         <p>{course.category}</p>
         <Pill tone={course.enrolled ? 'positive' : ''}>{course.enrolled ? 'Enrolled'
           : role === 'ADMIN' || role === 'TEACHER' ? humanStatus(course.status)
@@ -121,9 +121,9 @@ export function CourseRows({ courses, role }: { courses: Course[]; role: Role })
   if (!courses.length) return <p className="workspace-panel">No courses yet.</p>;
   return <ul className="dashboard-course-rows">{courses.map((course) => <li key={course.id}>
     <Cover course={course} />
-    <div><a href={courseHref(course, role)}>{course.title}</a><p>{course.code}</p></div>
+    <div><a className="stretched-course-link" href={courseHref(course, role)}>{course.title}</a><p>{course.code}</p></div>
     {course.enrolledCount !== null && <span>{course.enrolledCount} enrolled</span>}
-    <a className="row-arrow" href={courseHref(course, role)} aria-label={`Open ${course.title}`}>→</a>
+    <span className="row-arrow" aria-hidden="true">→</span>
   </li>)}</ul>;
 }
 

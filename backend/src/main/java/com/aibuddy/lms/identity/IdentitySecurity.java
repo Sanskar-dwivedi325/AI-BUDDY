@@ -88,7 +88,7 @@ public class IdentitySecurity {
                             .requestMatchers(HttpMethod.GET, "/api/v1/certificates/verify").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/zoom").permitAll()
                             .requestMatchers(HttpMethod.POST, AUTH + "register", AUTH + "verify-email",
-                                    AUTH + "resend-verification", AUTH + "login", AUTH + "activate-teacher",
+                                    AUTH + "resend-verification", AUTH + "login", AUTH + "activate-teacher", AUTH + "activate-admin",
                                     AUTH + "forgot-password", AUTH + "reset-password").permitAll()
                             .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                             .requestMatchers("/api/v1/student/**").hasRole("STUDENT")

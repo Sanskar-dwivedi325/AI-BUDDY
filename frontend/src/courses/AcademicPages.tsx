@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { IdentityLayout } from '../identity/IdentityPages';
 import { get, post, put } from '../identity/api';
@@ -83,6 +83,8 @@ export function Certificates({ scope, course }: { scope: 'admin' | 'student'; co
 
 function CertificateRow({ item, endpoint, admin }: { item: Certificate; endpoint: string; admin: boolean }) {
   const [download, setDownload] = useState<string>();
+  const [preview, setPreview] = useState<Blob>();
+  const downloadEndpoint = `/student/certificates/${item.id}/download`;
   return <li>
     <p>{item.id} · {new Date(item.issuedAt).toLocaleDateString()} <Pill>{item.revoked ? 'Revoked' : 'Issued'}</Pill></p>
     {!item.revoked && (admin ? <AuthForm label="Revoke certificate" onSubmit={async () => {
@@ -90,8 +92,34 @@ function CertificateRow({ item, endpoint, admin }: { item: Certificate; endpoint
       await post(`${endpoint}/${item.id}/revoke`);
       location.reload();
     }} /> : <AuthForm label="Request certificate download" onSubmit={async () => {
-      setDownload((await get<{ url: string }>(`/student/certificates/${item.id}/download`)).url);
+      setDownload((await get<{ url: string }>(downloadEndpoint)).url);
     }} />)}
-    {download && <p><a href={download} rel="noreferrer">Download certificate PDF</a></p>}
+    {!admin && !item.revoked && <div className="certificate-preview">
+      {preview ? <>
+        <button type="button" onClick={() => setPreview(undefined)}>Close preview</button>
+        <CertificatePdfPreview pdf={preview} />
+      </> : <AuthForm label="Preview certificate" onSubmit={async () => {
+        const { url } = await get<{ url: string }>(downloadEndpoint);
+        try {
+          const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+          if (!response.ok || !navigator.pdfViewerEnabled) throw new Error();
+          setPreview(new Blob([await response.arrayBuffer()], { type: 'application/pdf' }));
+        } catch {
+          setDownload(url);
+          return 'Preview is unavailable. Use the PDF download instead.';
+        }
+      }} />}
+      {download && <p><a className="button-outline" href={download} rel="noreferrer">Download certificate PDF</a></p>}
+    </div>}
   </li>;
+}
+
+function CertificatePdfPreview({ pdf }: { pdf: Blob }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(pdf);
+    if (frame.current) frame.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [pdf]);
+  return <iframe ref={frame} className="certificate-pdf" title="Issued certificate PDF preview" />;
 }

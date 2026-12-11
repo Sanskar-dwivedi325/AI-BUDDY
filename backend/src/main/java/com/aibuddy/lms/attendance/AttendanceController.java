@@ -7,6 +7,7 @@ import java.util.Locale;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -23,6 +24,8 @@ class AttendanceController {
     record Version(@NotNull @Min(0) Long version) {}
     record CorrectionRequest(@NotBlank String status,@NotBlank @Size(max=1000) String reason) {}
     record Decision(@NotNull Boolean approved,@NotBlank @Size(max=1000) String note) {}
+    record ManualRow(@Min(1) long studentId, @NotBlank @Size(max=12) String status) {}
+    record ManualDraft(@NotEmpty @Size(max=50) List<@NotNull @Valid ManualRow> marks) {}
 
     private final AttendanceService attendance;
 
@@ -39,6 +42,20 @@ class AttendanceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an XLSX file up to 2 MiB.");
         }
         return attendance.stage(course, lecture, actor.id(), file.getBytes());
+    }
+
+    @GetMapping(TEACHER + "/manual")
+    List<AttendanceService.Mark> manualRoster(@PathVariable long course, @PathVariable long lecture,
+            @AuthenticationPrincipal SessionIdentity actor, @RequestParam(defaultValue="0") @Min(0) long after,
+            @RequestParam(defaultValue="") @Size(max=160) String q) {
+        return attendance.manualRoster(course, lecture, actor.id(), after, q);
+    }
+
+    @PostMapping(TEACHER + "/manual")
+    AttendanceService.Preview stageManual(@PathVariable long course, @PathVariable long lecture,
+            @AuthenticationPrincipal SessionIdentity actor, @Valid @RequestBody ManualDraft draft) {
+        return attendance.stageManual(course, lecture, actor.id(), draft.marks().stream()
+                .map(mark -> new AttendanceService.ManualMark(mark.studentId(), mark.status())).toList());
     }
 
     @GetMapping(TEACHER + "/imports/{id}")

@@ -6,7 +6,14 @@ export type Profile = {
   email: string;
   role: Role;
   status: 'PENDING' | 'ACTIVE' | 'DISABLED';
+  hasPhoto?: boolean;
+  photoVersion?: number;
+  displacedDevice?: string | null;
 };
+
+export function profilePhotoUrl(profile: Profile) {
+  return `/api/v1/auth/profile/photo?v=${profile.photoVersion ?? 0}`;
+}
 
 const prefix = '/api/v1';
 const messages: Record<number, string> = {

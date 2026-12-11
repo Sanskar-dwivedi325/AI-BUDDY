@@ -41,10 +41,10 @@ function Foundation() {
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing application root');
 
-const path = location.pathname === '/' ? '/login' : location.pathname.replace(/\/$/, '');
-const publicCourses = /^\/courses(?:\/\d+)?$/.test(path);
+const path = location.pathname.replace(/\/$/, '') || '/';
+const publicCourses = path === '/' || /^\/courses(?:\/\d+)?$/.test(path);
 const workspaceRoute = /^\/(student|teacher|admin)(?:\/|$)/.test(path)
-  || path === '/account/security' || path === '/notifications';
+  || path === '/account/security' || path === '/account/profile' || path === '/notifications';
 createRoot(root).render(<StrictMode>
   {path === '/health' ? <Foundation /> : publicCourses ? <PublicCourses path={path} />
     : path === '/certificates/verify' ? <PublicCertificate />

@@ -1,6 +1,7 @@
 package com.aibuddy.lms.identity;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -59,11 +60,21 @@ class IdentityController {
     record ChangePassword(@NotBlank @Size(max = 72) String currentPassword,
                           @NotBlank @Size(max = 72) String newPassword) {}
     record Invitation(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email) {}
+    record AdminInvitation(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
+                           @NotBlank @Size(max = 72) String temporaryPassword) {}
+    record AdminResend(@NotBlank @Size(max = 72) String temporaryPassword) {}
+    record AdminActivation(@NotBlank @Pattern(regexp = TOKEN_PATTERN) String token,
+                           @NotBlank @Size(max = 72) String temporaryPassword,
+                           @NotBlank @Size(max = 72) String password) {}
+    record AdminDirectory(Long ownerId, boolean canRemove, List<Profile> administrators) {}
 
-    record Profile(long id, String name, String email, String role, String status) {
+    record Profile(long id, String name, String email, String role, String status, boolean hasPhoto, String displacedDevice) {
         static Profile from(Account account) {
+            return from(account, null);
+        }
+        static Profile from(Account account, String displacedDevice) {
             return new Profile(account.id(), account.name(), account.email(), account.role().name(),
-                    account.status().name());
+                    account.status().name(), account.hasPhoto(), displacedDevice);
         }
     }
 
@@ -117,6 +128,13 @@ class IdentityController {
         identities.activateTeacher(body.token(), body.password());
     }
 
+    @PostMapping(path = AUTH + "/activate-admin", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void activateAdmin(@Valid @RequestBody AdminActivation body, HttpServletRequest request) {
+        limits.check("activate-admin", request.getRemoteAddr(), null, 30, 0);
+        identities.activateAdmin(body.token(), body.temporaryPassword(), body.password());
+    }
+
     @PostMapping(path = AUTH + "/forgot-password", consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.ACCEPTED)
     void forgotPassword(@Valid @RequestBody EmailRequest body, HttpServletRequest request) {
@@ -136,10 +154,11 @@ class IdentityController {
     Profile login(@Valid @RequestBody Login body, HttpServletRequest request, HttpServletResponse response) {
         String email = IdentityRules.email(body.email());
         limits.check("login", request.getRemoteAddr(), email, 60, 10);
-        Account user = identities.authenticate(email, body.password());
-        if (request.getSession(false) != null) {
-            request.changeSessionId();
-        }
+        var oldSession = request.getSession(false);
+        var result = identities.signIn(email, body.password(), oldSession == null ? null : oldSession.getId(),
+                device(request.getHeader("User-Agent")),
+                () -> oldSession == null ? request.getSession().getId() : request.changeSessionId());
+        Account user = result.account();
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 new SessionIdentity(user.id(), user.authVersion(), user.email()), null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + user.role().name())));
@@ -147,8 +166,18 @@ class IdentityController {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         contexts.saveContext(context, request, response);
-        csrfTokens.saveToken(null, request, response);
-        return Profile.from(user);
+        csrfTokens.saveToken(csrfTokens.generateToken(request), request, response);
+        return Profile.from(user, result.displacedDevice());
+    }
+
+    private static String device(String userAgent) {
+        String ua = userAgent == null ? "" : userAgent.toLowerCase(Locale.ROOT);
+        String browser = ua.contains("edg") ? "Edge" : ua.contains("firefox") || ua.contains("fxios") ? "Firefox"
+                : ua.contains("chrome") || ua.contains("crios") ? "Chrome" : ua.contains("safari") ? "Safari" : "Browser";
+        String platform = ua.contains("iphone") ? "iPhone" : ua.contains("ipad") ? "iPad"
+                : ua.contains("android") ? "Android" : ua.contains("windows") ? "Windows"
+                : ua.contains("macintosh") ? "Mac" : ua.contains("linux") ? "Linux" : "";
+        return platform.isEmpty() ? browser : browser + " on " + platform;
     }
 
     @GetMapping(AUTH + "/me")
@@ -179,8 +208,9 @@ class IdentityController {
     }
 
     @GetMapping("/admin/teachers")
-    List<Profile> teachers(@RequestParam(defaultValue = "0") long afterId) {
-        return store.teacherList(Math.max(afterId, 0), 25).stream().map(Profile::from).toList();
+    List<Profile> teachers(@RequestParam(defaultValue = "0") long afterId,
+                           @RequestParam(defaultValue = "") @Size(max = 160) String q) {
+        return store.teacherList(Math.max(afterId, 0), 25, q).stream().map(Profile::from).toList();
     }
 
     @PostMapping(path = "/admin/teachers", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -199,6 +229,37 @@ class IdentityController {
         identities.resendInvite(admin.id(), id);
     }
 
+    @GetMapping("/admin/administrators")
+    AdminDirectory administrators(@RequestParam(defaultValue = "0") long afterId,
+                                  @AuthenticationPrincipal SessionIdentity admin) {
+        Long owner = store.ownerId().orElse(null);
+        return new AdminDirectory(owner, owner != null && owner == admin.id(),
+                store.adminList(Math.max(afterId, 0), 25).stream().map(Profile::from).toList());
+    }
+
+    @PostMapping(path = "/admin/administrators", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    Profile inviteAdmin(@Valid @RequestBody AdminInvitation body, @AuthenticationPrincipal SessionIdentity admin,
+                        HttpServletRequest request) {
+        limits.check("invite-admin", request.getRemoteAddr(), admin.email(), 30, 15);
+        return Profile.from(identities.inviteAdmin(admin.id(), body.name(), IdentityRules.email(body.email()),
+                body.temporaryPassword()));
+    }
+
+    @PostMapping(path = "/admin/administrators/{id}/resend-invitation", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void resendAdminInvite(@PathVariable long id, @Valid @RequestBody AdminResend body,
+                           @AuthenticationPrincipal SessionIdentity admin, HttpServletRequest request) {
+        limits.check("resend-admin", request.getRemoteAddr(), admin.email(), 30, 15);
+        identities.resendAdminInvite(admin.id(), id, body.temporaryPassword());
+    }
+
+    @PostMapping("/admin/administrators/{id}/remove")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeAdmin(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        identities.removeAdmin(admin.id(), id);
+    }
+
     @PostMapping("/admin/users/{id}/deactivate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deactivate(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
@@ -206,7 +267,7 @@ class IdentityController {
     }
 }
 
-@RestControllerAdvice(assignableTypes = IdentityController.class)
+@RestControllerAdvice(assignableTypes = {IdentityController.class, ProfileController.class})
 class IdentityErrors {
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
     ProblemDetail invalidInput() {

@@ -52,6 +52,11 @@ class CourseController {
         return courses.detail(Scope.PUBLIC, student(auth), id);
     }
 
+    @GetMapping("/courses/popular")
+    List<Course> popular(Authentication auth) {
+        return courses.popular(student(auth));
+    }
+
     @GetMapping("/student/courses")
     List<Course> studentCourses(@AuthenticationPrincipal SessionIdentity student,
                                 @RequestParam(defaultValue = "0") @Min(0) long before,
@@ -83,8 +88,9 @@ class CourseController {
 
     @GetMapping("/teacher/courses/{id}/students")
     List<Person> roster(@AuthenticationPrincipal SessionIdentity teacher, @PathVariable long id,
-                        @RequestParam(defaultValue = "0") @Min(0) long after) {
-        return courses.roster(teacher.id(), id, after);
+                        @RequestParam(defaultValue = "0") @Min(0) long after,
+                        @RequestParam(defaultValue = "") @Size(max = 160) String q) {
+        return courses.roster(teacher.id(), id, after, q);
     }
 
     @GetMapping("/admin/courses")
@@ -129,8 +135,9 @@ class CourseController {
     }
 
     @GetMapping("/admin/students")
-    List<Person> students(@RequestParam(defaultValue = "0") @Min(0) long after) {
-        return courses.students(after);
+    List<Person> students(@RequestParam(defaultValue = "0") @Min(0) long after,
+                          @RequestParam(defaultValue = "") @Size(max = 160) String q) {
+        return courses.students(after, q);
     }
 
     @GetMapping("/admin/students/{id}")

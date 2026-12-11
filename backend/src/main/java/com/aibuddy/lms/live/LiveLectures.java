@@ -1,10 +1,11 @@
 package com.aibuddy.lms.live;
 
+import java.net.URI;
 import java.sql.Timestamp;
-import java.sql.Types;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -25,10 +26,12 @@ import com.aibuddy.lms.community.CourseNotifications;
 public class LiveLectures {
     record Draft(@NotBlank @Size(max = 160) String title, @NotNull @Size(max = 4000) String description,
                  @NotNull Instant beginsAt, @Min(5) @Max(480) int durationMinutes,
-                 boolean createInZoom, boolean cloudRecording, @Size(max = 2048) String manualJoinUrl) {}
+                 Boolean createInZoom, Boolean cloudRecording, @NotBlank @Size(max = 2048) String manualJoinUrl) {}
     record Lecture(long id, long courseId, String title, String description, Instant beginsAt,
                    int durationMinutes, String status, boolean zoomConnected, boolean joinConfigured) {}
     record Link(String url) {}
+    record AttendanceLecture(long id, long courseId, String courseTitle, String title, Instant beginsAt,
+                             int durationMinutes, String status) {}
     private record Schedule(long id, long teacher, String meeting, String join, Instant begins, int minutes, String status) {}
     private final JdbcClient db;
     private final CourseAccess access;
@@ -60,6 +63,23 @@ public class LiveLectures {
                 .param(course).query(LiveLectures::view).list();
     }
 
+    List<AttendanceLecture> attendanceLectures(String scope, long actor) {
+        return db.sql("""
+                SELECT l.id,c.id AS course_id,c.title AS course_title,l.title,l.begins_at,l.duration_minutes,l.status
+                FROM live_lectures l JOIN courses c ON c.id=l.course_id
+                WHERE l.status<>'CANCELLED' AND c.status<>'ARCHIVED' AND (
+                    :scope='admin' OR (:scope='teacher' AND EXISTS (
+                        SELECT 1 FROM teacher_courses t WHERE t.course_id=c.id AND t.teacher_id=:actor AND t.revoked_at IS NULL
+                    )) OR (:scope='student' AND c.status='PUBLISHED' AND EXISTS (
+                        SELECT 1 FROM enrollments e WHERE e.course_id=c.id AND e.student_id=:actor AND e.revoked_at IS NULL
+                    ))
+                )
+                ORDER BY l.begins_at DESC,l.id DESC LIMIT 24
+                """).param("scope", scope).param("actor", actor).query((row, index) -> new AttendanceLecture(
+                row.getLong("id"), row.getLong("course_id"), row.getString("course_title"), row.getString("title"),
+                row.getTimestamp("begins_at").toInstant(), row.getInt("duration_minutes"), row.getString("status"))).list();
+    }
+
     @Transactional
     public Lecture schedule(long course, long actor, Draft input) {
         access.teacher(course, actor);
@@ -68,30 +88,36 @@ public class LiveLectures {
         if (!start.isAfter(now) || start.isAfter(now.plus(Duration.ofDays(366)))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a future date within one year.");
         }
-        String meeting = null;
-        String join = input.manualJoinUrl() == null || input.manualJoinUrl().isBlank() ? null : input.manualJoinUrl().strip();
-        if (input.createInZoom()) {
-            if (join != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose one scheduling method.");
-            String host = db.sql("SELECT zoom_user FROM zoom_hosts WHERE teacher_id=?").param(actor)
-                    .query(String.class).optional().orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Your administrator has not configured your Zoom host."));
-            var result = zoom.schedule(host, input.title().strip(), start, input.durationMinutes(), input.cloudRecording());
-            meeting = result.id();
-            join = result.join();
-        } else if (input.cloudRecording() || (join != null && !ZoomClient.validJoin(join))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a Zoom attendee link for manual scheduling.");
+        String join = input.manualJoinUrl().strip();
+        if (Boolean.TRUE.equals(input.createInZoom()) || Boolean.TRUE.equals(input.cloudRecording()) || !validMeetingLink(join)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use an HTTPS meeting link from Zoom, Google Meet, or Microsoft Teams.");
         }
         var key = new GeneratedKeyHolder();
         db.sql("""
-                INSERT INTO live_lectures (course_id,teacher_id,title,description,begins_at,duration_minutes,zoom_meeting_id,join_url)
-                VALUES (:course,:teacher,:title,:description,:start,:duration,:meeting,:join)
+                INSERT INTO live_lectures (course_id,teacher_id,title,description,begins_at,duration_minutes,join_url)
+                VALUES (:course,:teacher,:title,:description,:start,:duration,:join)
                 """).param("course", course).param("teacher", actor).param("title", input.title().strip())
                 .param("description", input.description().strip()).param("start", Timestamp.from(start))
-                .param("duration", input.durationMinutes()).param("meeting", meeting, Types.VARCHAR)
-                .param("join", join, Types.VARCHAR).update(key, "id");
+                .param("duration", input.durationMinutes()).param("join", join).update(key, "id");
         notifications.students(course, "LECTURE_SCHEDULED", "Live lecture scheduled", input.title().strip(), "/live");
         return db.sql("SELECT * FROM live_lectures WHERE id=?").param(key.getKey().longValue())
                 .query(LiveLectures::view).single();
+    }
+
+    private static boolean validMeetingLink(String url) {
+        if (ZoomClient.validJoin(url)) return true;
+        try {
+            URI link = URI.create(url);
+            if (!"https".equalsIgnoreCase(link.getScheme()) || link.getHost() == null || link.getUserInfo() != null
+                    || (link.getPort() != -1 && link.getPort() != 443) || link.getFragment() != null) return false;
+            String host = link.getHost().toLowerCase(Locale.ROOT);
+            String path = link.getRawPath();
+            if (host.equals("meet.google.com")) return path.matches("/[a-z]{3}-[a-z]{4}-[a-z]{3}/?");
+            return (host.equals("teams.microsoft.com") || host.equals("teams.live.com") || host.equals("teams.cloud.microsoft"))
+                    && path.matches("/(?:l/meetup-join|meet)/[^/]+(?:/[^/]+)*/?");
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     Link join(long course, long lecture, long actor) {
@@ -110,10 +136,10 @@ public class LiveLectures {
         access.teacher(course, actor);
         Schedule item = lookup(course, lecture);
         if (item.teacher() != actor) throw missing();
-        if (item.meeting() == null || !List.of("SCHEDULED", "ACTIVE").contains(item.status())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Start manual meetings in your own Zoom account.");
+        if (!List.of("SCHEDULED", "ACTIVE").contains(item.status()) || item.join() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The meeting link is not available.");
         }
-        return new Link(zoom.hostAccess(item.meeting()));
+        return new Link(item.meeting() == null ? item.join() : zoom.hostAccess(item.meeting()));
     }
 
     @Transactional
