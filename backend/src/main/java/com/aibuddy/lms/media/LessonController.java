@@ -119,4 +119,16 @@ class LessonController {
                                           @AuthenticationPrincipal SessionIdentity student) {
         return lessons.recordings(course,lecture,student.id(),false);
     }
+
+    @GetMapping("/{scope:teacher|student|admin}/courses/{course}/lecture-videos")
+    List<Lessons.Lesson> courseRecordings(@PathVariable String scope, @PathVariable long course,
+                                        @RequestParam(defaultValue="0") @Min(0) long after,
+                                        @AuthenticationPrincipal SessionIdentity actor) {
+        return lessons.courseRecordings(course,actor.id(),scope,after);
+    }
+
+    @GetMapping("/admin/courses/{course}/lecture-videos/{id}/playback")
+    Lessons.Playback recordingPlayback(@PathVariable long course, @PathVariable long id) {
+        return lessons.recordingPlaybackForAdmin(course,id);
+    }
 }

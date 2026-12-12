@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import logo from '../assets/ai-buddy-logo-transparent.png';
 import illustration from '../assets/course-ml-reference.png';
 import { AuthForm, confirmedPassword, EmailField, NameField, PasswordFields } from './AuthForm';
-import { homeFor, post } from './api';
+import { ApiError, homeFor, post } from './api';
 import type { Profile } from './api';
 import { ThemeToggle } from '../ThemeToggle';
 
@@ -125,9 +125,16 @@ export function IdentityPage({ path }: { path: string }) {
         intro={token ? 'Enter the temporary password from your invitation, then choose a different password.'
           : 'Open the one-time link in your administrator invitation. If it has expired, ask an administrator to resend it.'}>
         {token && <AuthForm label="Activate administrator account" onSubmit={async fields => {
-          await post('/auth/activate-admin', {
-            token, temporaryPassword: fields.get('temporaryPassword'), password: confirmedPassword(fields),
-          });
+          try {
+            await post('/auth/activate-admin', {
+              token, temporaryPassword: fields.get('temporaryPassword'), password: confirmedPassword(fields),
+            });
+          } catch (error) {
+            if (error instanceof ApiError && error.code === 'INVALID_LINK') {
+              throw new ApiError(error.status, 'This invitation is no longer valid. If you already activated your account, sign in. Otherwise, ask an administrator to resend the invitation, then use the newest link and temporary password.');
+            }
+            throw error;
+          }
           location.assign('/login');
         }}>
           <label>Temporary password<input type="password" autoComplete="current-password" name="temporaryPassword"

@@ -105,9 +105,20 @@ public class Lessons {
                 SELECT l.*,m.status AS media_status,m.failure_code,0 AS seconds,NULL AS completed_at
                 FROM live_recordings r JOIN lessons l ON l.id=r.lesson_id
                   LEFT JOIN media_uploads m ON m.id=l.media_id
-                WHERE r.lecture_id=? AND l.course_id=? AND (? OR l.published_at IS NOT NULL)
+                  WHERE r.lecture_id=? AND l.course_id=? AND l.deleted_at IS NULL AND (? OR l.published_at IS NOT NULL)
                 ORDER BY l.id DESC LIMIT 50
                 """).params(lecture,course,teacher).query(Lessons::view).list();
+    }
+
+    List<Lesson> courseRecordings(long course, long actor, String scope, long after) {
+        if (!scope.equals("admin")) require(course, actor, scope.equals("teacher"));
+        return db.sql("""
+                SELECT l.*,m.status AS media_status,m.failure_code,0 AS seconds,NULL AS completed_at
+                FROM lessons l LEFT JOIN media_uploads m ON m.id=l.media_id
+                WHERE l.course_id=? AND l.id>? AND l.kind='RECORDING' AND l.deleted_at IS NULL
+                  AND (? OR l.published_at IS NOT NULL)
+                ORDER BY l.id LIMIT 50
+                """).params(course,after,scope.equals("teacher")).query(Lessons::view).list();
     }
 
     @Transactional
@@ -224,11 +235,19 @@ public class Lessons {
 
     Playback playback(long course, long id, long actor, boolean teacher) {
         require(course, actor, teacher);
+        return playback(course, id, teacher, false);
+    }
+
+    Playback recordingPlaybackForAdmin(long course, long id) {
+        return playback(course, id, false, true);
+    }
+
+    private Playback playback(long course, long id, boolean teacher, boolean recordingOnly) {
         Asset key = db.sql("""
                 SELECT m.playback_key,m.thumbnail_key FROM lessons l JOIN media_uploads m ON m.id=l.media_id
                 WHERE l.course_id=? AND l.id=? AND l.deleted_at IS NULL
-                  AND m.status='READY' AND (? OR l.published_at IS NOT NULL)
-                """).params(course, id, teacher).query((row,index)->new Asset(row.getString(1),row.getString(2)))
+                    AND m.status='READY' AND (? OR l.published_at IS NOT NULL) AND (NOT ? OR l.kind='RECORDING')
+                  """).params(course, id, teacher, recordingOnly).query((row,index)->new Asset(row.getString(1),row.getString(2)))
                 .optional().orElseThrow(Lessons::missing);
         return new Playback(storage.readUrl(key.video()),key.poster()==null ? null : storage.readUrl(key.poster()),180);
     }

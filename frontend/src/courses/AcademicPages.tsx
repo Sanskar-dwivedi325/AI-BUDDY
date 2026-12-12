@@ -23,13 +23,13 @@ export function PublicCertificate() {
   </IdentityLayout>;
 }
 
-export function Gradebook({ course }: { course: string }) {
-  const path = `/teacher/courses/${course}`;
+export function Gradebook({ course, scope }: { course: string; scope: 'teacher' | 'admin' }) {
+  const path = `/${scope}/courses/${course}`;
   const after = new URLSearchParams(location.search).get('after') ?? '0';
   return <>
-    <PageHeading title="Course gradebook" description="Raw points for released assignments and best submitted quiz attempts.">
+    <PageHeading title="Course gradebook" description="Released manual grades and best submitted online quiz scores.">
       <a href={`${path}/assessments`}>Back to assessments</a>
-      <a className="button-outline" href={`/api/v1${path}/gradebook.csv?after=${encodeURIComponent(after)}`}>Export current page</a>
+      {scope === 'teacher' && <a className="button-outline" href={`/api/v1${path}/gradebook.csv?after=${encodeURIComponent(after)}`}>Export current page</a>}
     </PageHeading>
     <Load<Points[]> endpoint={`${path}/gradebook?after=${encodeURIComponent(after)}`}>{(rows) => <>
       <div className="workspace-panel table-scroll">

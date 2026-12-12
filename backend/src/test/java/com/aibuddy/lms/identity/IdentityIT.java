@@ -11,8 +11,11 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -28,7 +31,6 @@ import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -62,10 +64,15 @@ class IdentityIT {
     private static final String ZOOM_FIXTURE_KEY = UUID.randomUUID().toString();
     private static final Pattern MAIL_TOKEN = Pattern.compile("#token=([A-Za-z0-9_-]{43})");
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String adminEmail = uniqueEmail();
 
     @DynamicPropertySource
-    static void zoomFixture(DynamicPropertyRegistry properties) {
+    static void fixtureProperties(DynamicPropertyRegistry properties) {
         properties.add("ai-buddy.zoom.webhook-secret", () -> ZOOM_FIXTURE_KEY);
+        properties.add("AI_BUDDY_BOOTSTRAP_OWNER", () -> "true");
+        properties.add("AI_BUDDY_OWNER_NAME", () -> "Test Administrator");
+        properties.add("AI_BUDDY_OWNER_EMAIL", () -> adminEmail);
+        properties.add("AI_BUDDY_OWNER_PASSWORD", () -> START_PASSWORD);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -73,7 +80,9 @@ class IdentityIT {
         @Bean
         @ServiceConnection
         MySQLContainer mysql() {
-            return new MySQLContainer("mysql:8.4.9");
+            return new MySQLContainer("mysql:8.4.9")
+                    .withUrlParam("connectionTimeZone", "UTC")
+                    .withUrlParam("forceConnectionTimeZoneToSession", "true");
         }
     }
 
@@ -87,22 +96,19 @@ class IdentityIT {
     private JdbcClient db;
     @Autowired
     private ApplicationContext context;
-    private final String adminEmail = uniqueEmail();
-
-    @BeforeAll
-    void provisionDisposableAdmin() {
-        identities.bootstrap("Test Administrator", adminEmail, START_PASSWORD);
-    }
 
     @BeforeEach
-    void resetTestOwnerLoginQuota() {
-        // Each scenario signs in as the same fixture owner in this disposable database.
-        db.sql("DELETE FROM identity_rate_limits WHERE bucket_key = ?")
-                .param(IdentityRules.hash("login:account:" + adminEmail)).update();
+    void resetSharedLoginQuotas() {
+        // Independent scenarios share the disposable test owner and loopback address.
+        db.sql("DELETE FROM identity_rate_limits WHERE bucket_key IN (?, ?)")
+                .params(IdentityRules.hash("login:account:" + adminEmail), IdentityRules.hash("login:ip:127.0.0.1")).update();
     }
 
     @Test
     void adminBootstrapCanOnlySucceedOnce() {
+        context.getBean(DeploymentOwnerBootstrap.class).run(null);
+        assertThat(db.sql("SELECT COUNT(*) FROM identity_audit WHERE event_type='ADMIN_BOOTSTRAPPED'").query(Long.class).single())
+                .isEqualTo(1L);
         assertThatThrownBy(() -> identities.bootstrap("Second Admin", uniqueEmail(), START_PASSWORD))
                 .isInstanceOf(IdentityProblem.class).hasMessage("Admin bootstrap already completed.");
         try (var admin = new Client()) {
@@ -430,6 +436,8 @@ class IdentityIT {
             long studentId = JSON.readTree(login.body()).path("id").asLong();
             assertThat(studentId).isPositive();
             assertThat(student.post("/student/courses/" + assigned + "/enroll", null).statusCode()).isEqualTo(200);
+            assertThat(admin.get("/admin/courses/" + assigned + "/enrollments").body()).contains("Assigned course");
+            assertThat(admin.get("/admin/courses/" + unrelated + "/enrollments").body()).isEqualTo("[]");
             String assignments = "/admin/courses/" + assigned + "/teachers/";
             assertThat(admin.put(assignments + studentId, Map.of("active", true)).statusCode()).isEqualTo(404);
             assertThat(admin.put(assignments + teacherId, Map.of("active", true)).statusCode()).isEqualTo(204);
@@ -443,7 +451,25 @@ class IdentityIT {
             assertThat(teacher.get("/teacher/dashboard").body()).contains("Assigned course").doesNotContain("Unrelated course");
             assertThat(teacher.post("/student/courses/" + unrelated + "/enroll", null).statusCode()).isEqualTo(403);
 
+            String dashboard = "/teacher/dashboard?timeZone=Asia%2FKolkata";
+            assertThat(JSON.readTree(teacher.get(dashboard).body()).path("lecturesToday").asLong(-1)).isZero();
+            assertThat(teacher.get("/teacher/dashboard?timeZone=Invalid").statusCode()).isEqualTo(400);
+            ZoneId zone = ZoneId.of("Asia/Kolkata");
+            LocalDate today = LocalDate.now(zone);
+            Timestamp start = Timestamp.from(today.atStartOfDay(zone).toInstant());
+            Timestamp end = Timestamp.from(today.plusDays(1).atStartOfDay(zone).toInstant());
+            db.sql("""
+                    INSERT INTO live_lectures (course_id,teacher_id,title,description,begins_at,duration_minutes,status)
+                    VALUES (:course,:teacher,'First lecture today','',:start,45,'SCHEDULED'),
+                           (:course,:teacher,'Cancelled lecture','',:start,45,'CANCELLED'),
+                           (:course,:teacher,'First lecture tomorrow','',:end,45,'SCHEDULED'),
+                           (:unrelated,:teacher,'Unassigned course lecture','',:start,45,'SCHEDULED')
+                    """).param("course", assigned).param("unrelated", unrelated).param("teacher", teacherId)
+                    .param("start", start).param("end", end).update();
+            assertThat(JSON.readTree(teacher.get(dashboard).body()).path("lecturesToday").asLong(-1)).isEqualTo(1);
+
             assertThat(admin.put(assignments + teacherId, Map.of("active", false)).statusCode()).isEqualTo(204);
+            assertThat(JSON.readTree(teacher.get(dashboard).body()).path("lecturesToday").asLong(-1)).isZero();
             assertThat(teacher.get("/teacher/courses/" + assigned + "/students").statusCode()).isEqualTo(404);
             assertThat(teacher.get("/teacher/courses").body()).isEqualTo("[]");
         }
@@ -451,6 +477,33 @@ class IdentityIT {
 
     private static String uniqueCode() {
         return "IT-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    @Test
+    void sharedCourseShowsOnlyTheTeachersOwnSchedule() {
+        try (var admin = new Client(); var first = new Client(); var firstStudent = new Client();
+             var second = new Client(); var secondStudent = new Client()) {
+            var firstCourse = learningFixture(admin, first, firstStudent);
+            learningFixture(admin, second, secondStudent);
+            long secondId = JSON.readTree(second.get("/teacher/session").body()).path("id").asLong();
+            long course = firstCourse.course();
+            String path = "/teacher/courses/" + course + "/live";
+            assertThat(admin.put("/admin/courses/" + course + "/teachers/" + secondId, Map.of("active", true)).statusCode())
+                    .isEqualTo(204);
+            var schedule = Map.of("title", "First teacher lecture", "description", "", "beginsAt",
+                    Instant.now().plusSeconds(600).toString(), "durationMinutes", 45,
+                    "manualJoinUrl", "https://meet.google.com/abc-defg-hij");
+            var created = first.post(path, schedule);
+            assertThat(created.statusCode()).isEqualTo(200);
+            long lecture = JSON.readTree(created.body()).path("id").asLong();
+            assertThat(first.get("/teacher/live/lectures").body()).contains("First teacher lecture", "Course workflow");
+            assertThat(second.get("/teacher/live/lectures").body()).doesNotContain("First teacher lecture");
+            assertThat(second.get(path).body()).isEqualTo("[]");
+            assertThat(second.get(path + "/" + lecture).statusCode()).isEqualTo(404);
+            assertThat(first.get(path + "/" + lecture).statusCode()).isEqualTo(200);
+            assertThat(firstStudent.get("/student/courses/" + course + "/live").body()).contains("First teacher lecture");
+            assertThat(admin.get("/admin/courses/" + course + "/live").body()).contains("First teacher lecture");
+        }
     }
 
     private record LearningFixture(long course, long student) {}
@@ -531,7 +584,18 @@ class IdentityIT {
                     SELECT course_id,teacher_id,'Cancelled fixture','',CURRENT_TIMESTAMP(6),45,'CANCELLED'
                     FROM live_lectures WHERE id=?
                     """).param(lecture).update();
-            var home = JSON.readTree(student.get("/student/dashboard").body()).path("upcomingLecture");
+            db.sql("""
+                    INSERT INTO live_lectures (course_id,teacher_id,title,description,begins_at,duration_minutes,status)
+                    SELECT course_id,teacher_id,'Started fixture','',TIMESTAMPADD(MINUTE,-1,CURRENT_TIMESTAMP(6)),45,'ACTIVE'
+                    FROM live_lectures WHERE id=?
+                    UNION ALL
+                    SELECT course_id,teacher_id,'Second upcoming fixture','',TIMESTAMPADD(MINUTE,60,CURRENT_TIMESTAMP(6)),45,'SCHEDULED'
+                    FROM live_lectures WHERE id=?
+                    """).params(lecture, lecture).update();
+            var dashboard = JSON.readTree(student.get("/student/dashboard").body());
+            assertThat(dashboard.path("upcomingLectures").size()).isEqualTo(2);
+            assertThat(dashboard.path("upcomingLectures").get(1).path("title").asString()).isEqualTo("Second upcoming fixture");
+            var home = dashboard.path("upcomingLecture");
             assertThat(home.path("title").asString()).isEqualTo("Manual lecture");
             assertThat(home.path("courseId").asLong()).isEqualTo(fixture.course());
             assertThat(home.has("joinUrl")).isFalse();
@@ -542,6 +606,9 @@ class IdentityIT {
             assertThat(teacher.post(t + "/live/" + lecture + "/recordings", Map.of("title", "Manual recording"))
                     .statusCode()).isEqualTo(200);
             assertThat(student.get(s + "/live/" + lecture + "/recordings").body()).isEqualTo("[]");
+            assertThat(teacher.get(t + "/lecture-videos").body()).contains("Manual recording");
+            assertThat(student.get(s + "/lecture-videos").body()).isEqualTo("[]");
+            assertThat(admin.get("/admin/courses/" + fixture.course() + "/lecture-videos").body()).isEqualTo("[]");
 
             String otherEmail = uniqueEmail();
             activateStudent(stranger, otherEmail);
@@ -684,6 +751,59 @@ class IdentityIT {
     }
 
     @Test
+    void quizFilesAndFormsUseScopedManualGrading() throws IOException {
+        try (var admin = new Client(); var teacher = new Client(); var student = new Client()) {
+            var fixture = learningFixture(admin,teacher,student);
+            String teacherPath = "/teacher/courses/" + fixture.course();
+            String studentPath = "/student/courses/" + fixture.course();
+            String adminPath = "/admin/courses/" + fixture.course();
+            var draft = new java.util.HashMap<String, Object>(Map.of("title", "Manual quiz", "instructions", "Answer the questions",
+                    "kind", "QUIZ", "dueAt", Instant.now().plusSeconds(600).toString(), "maxMarks", 20));
+            byte[] pdf;
+            try (var doc = new PDDocument(); var output = new ByteArrayOutputStream()) {
+                doc.addPage(new PDPage());
+                doc.save(output);
+                pdf = output.toByteArray();
+            }
+            var created = teacher.multipart(teacherPath + "/assignments", Map.of("draft", JSON.writeValueAsString(draft)),
+                    "file", "questions.pdf", pdf);
+            assertThat(created.statusCode()).isEqualTo(200);
+            long uploadedQuiz = JSON.readTree(created.body()).path("id").asLong();
+            String teacherQuiz = teacherPath + "/assignments/" + uploadedQuiz;
+            String studentQuiz = studentPath + "/assignments/" + uploadedQuiz;
+            assertThat(student.get(studentQuiz + "/attachment").statusCode()).isEqualTo(404);
+            assertThat(teacher.post(teacherQuiz + "/publish", null).statusCode()).isEqualTo(200);
+            assertThat(student.get(studentQuiz + "/attachment").body()).contains("X-Amz-Signature");
+            assertThat(student.post(studentQuiz + "/confirm-form", null).statusCode()).isEqualTo(409);
+            assertThat(student.file(studentQuiz + "/submissions", "answer.pdf", pdf).body()).contains("\"hasFile\":true");
+
+            draft.put("title", "Forms quiz");
+            draft.put("formUrl", "https://docs.google.com.example.invalid/forms/d/e/example/viewform");
+            assertThat(teacher.post(teacherPath + "/assignments", draft).statusCode()).isEqualTo(400);
+            draft.put("formUrl", "https://docs.google.com/forms/d/e/example/viewform");
+            long forms = JSON.readTree(teacher.post(teacherPath + "/assignments", draft).body()).path("id").asLong();
+            String teacherForm = teacherPath + "/assignments/" + forms;
+            String studentForm = studentPath + "/assignments/" + forms;
+            assertThat(teacher.post(teacherForm + "/publish", null).statusCode()).isEqualTo(200);
+            assertThat(student.get(studentPath + "/assignments").body()).contains("Forms quiz", "viewform");
+            assertThat(student.file(studentForm + "/submissions", "answer.pdf", pdf).statusCode()).isEqualTo(409);
+            var submitted = student.post(studentForm + "/confirm-form", null);
+            assertThat(submitted.statusCode()).isEqualTo(200);
+            var row = JSON.readTree(submitted.body()).get(0);
+            assertThat(row.path("hasFile").asBoolean()).isFalse();
+            String submission = "/submissions/" + row.path("id").asLong();
+            assertThat(student.get(studentForm + submission + "/download").statusCode()).isEqualTo(404);
+            assertThat(teacher.put(teacherForm + submission + "/grade", Map.of("marks", 16, "feedback", "Checked in Forms"))
+                    .statusCode()).isEqualTo(204);
+            assertThat(student.get(studentForm + "/submissions").body()).doesNotContain("Checked in Forms");
+            assertThat(teacher.post(teacherForm + submission + "/release", null).statusCode()).isEqualTo(204);
+            assertThat(student.get(studentForm + "/submissions").body()).contains("Checked in Forms");
+            assertThat(student.get(studentPath + "/progress").body()).contains("\"quizzesSubmitted\":2");
+            assertThat(admin.get(adminPath + "/gradebook").body()).contains("\"quizMarks\":16", "\"quizMax\":40");
+        }
+    }
+
+    @Test
     void quizAnswersArePrivateAndAttemptsAreScoredByTheServer() throws IOException, InterruptedException {
         try (var admin = new Client(); var teacher = new Client(); var student = new Client()) {
             var fixture = learningFixture(admin,teacher,student);
@@ -692,7 +812,8 @@ class IdentityIT {
             var created = teacher.post(t + "/quizzes", Map.of("title","Practice",
                     "durationMinutes",5,"maxAttempts",1,"opensAt",Instant.now().minusSeconds(60).toString(),
                     "closesAt",Instant.now().plusSeconds(320).toString(),"questions",
-                    List.of(Map.of("prompt","Choose option B","options",List.of("A","B"),"correct",1))));
+                    List.of(Map.of("prompt","Choose option B","options",List.of("A","B"),"correct",1,"points",5),
+                            Map.of("prompt","Legacy default points","options",List.of("A","B"),"correct",0))));
             assertThat(created.statusCode()).isEqualTo(200);
             long id = JSON.readTree(created.body()).path("id").asLong();
             assertThat(student.get(s + "/quizzes").body()).isEqualTo("[]");
@@ -717,8 +838,8 @@ class IdentityIT {
             assertThat(quizProgress.path("quizzes").asLong()).isEqualTo(1);
             assertThat(quizProgress.path("quizzesSubmitted").asLong()).isEqualTo(1);
             assertThat(result.statusCode()).isEqualTo(200);
-            assertThat(result.body()).contains("\"score\":1","\"submitted\":true").doesNotContain("\"correct\"");
-            assertThat(student.post(path + "/submit",null).body()).contains("\"score\":1");
+            assertThat(result.body()).contains("\"score\":5","\"total\":6","\"submitted\":true").doesNotContain("\"correct\"");
+            assertThat(student.post(path + "/submit",null).body()).contains("\"score\":5");
             assertThat(student.post(s + "/quizzes/" + id + "/attempts",null).statusCode()).isEqualTo(409);
 
             var assignment=teacher.post(t + "/assignments",Map.of("title","Written assignment","instructions","Submit PDF",
@@ -752,12 +873,12 @@ class IdentityIT {
             assertThat(student.get("/notifications").body()).contains("Assignment feedback released")
                     .doesNotContain("Reviewed draft");
             assertThat(student.get(studentWork+"/submissions").body()).contains("Reviewed draft","\"marks\":18");
-            assertThat(teacher.get(t+"/gradebook").body()).contains("\"assignmentMarks\":18","\"quizMarks\":1");
+            assertThat(teacher.get(t+"/gradebook").body()).contains("\"assignmentMarks\":18","\"quizMarks\":5","\"quizMax\":6");
 
             String managed="/admin/courses/"+fixture.course();
             var analysis = JSON.readTree(admin.get(managed + "/analytics?student=" + fixture.student()).body()).path("metrics");
             assertThat(analysis.path("averageAssignmentPercent").asDouble()).isEqualTo(90);
-            assertThat(analysis.path("averageQuizPercent").asDouble()).isEqualTo(100);
+            assertThat(analysis.path("averageQuizPercent").asDouble()).isBetween(83.3, 83.4);
             assertThat(admin.put(managed+"/certificate-policy",Map.of("quizPassPercent",80)).statusCode()).isEqualTo(204);
             assertThat(admin.post(managed+"/certificates",Map.of("studentId",fixture.student())).statusCode()).isEqualTo(409);
             // The embedded media worker is not part of this academic policy test. Seed a published lesson fixture.
@@ -1084,7 +1205,8 @@ class IdentityIT {
             var body = new ByteArrayOutputStream();
             for (var field : fields.entrySet()) {
                 body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
-                        + field.getKey() + "\"\r\n\r\n" + field.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
+                          + field.getKey() + "\"\r\n" + (field.getKey().equals("draft") ? "Content-Type: application/json\r\n" : "")
+                          + "\r\n" + field.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
             }
             if (data != null) {
                 body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + fileField

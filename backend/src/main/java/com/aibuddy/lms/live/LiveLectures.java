@@ -32,6 +32,7 @@ public class LiveLectures {
     record Link(String url) {}
     record AttendanceLecture(long id, long courseId, String courseTitle, String title, Instant beginsAt,
                              int durationMinutes, String status) {}
+    record TeachingSchedule(long id, long courseId, String courseTitle, String title, Instant beginsAt, String status) {}
     private record Schedule(long id, long teacher, String meeting, String join, Instant begins, int minutes, String status) {}
     private final JdbcClient db;
     private final CourseAccess access;
@@ -53,9 +54,28 @@ public class LiveLectures {
     List<Lecture> list(long course, long actor, boolean teacher) {
         scope(course, actor, teacher);
         return db.sql("""
-                SELECT * FROM live_lectures WHERE course_id=? AND (? OR status<>'CANCELLED')
+                SELECT * FROM live_lectures WHERE course_id=? AND IF(?, teacher_id=?, status<>'CANCELLED')
                 ORDER BY begins_at DESC,id DESC LIMIT 100
-                """).params(course, teacher).query(LiveLectures::view).list();
+                """).params(course, teacher, actor).query(LiveLectures::view).list();
+    }
+
+    List<TeachingSchedule> teachingSchedule(long teacher, long course, long before) {
+        if (course != 0) access.teacher(course, teacher);
+        return db.sql("""
+                SELECT l.id,l.course_id,c.title AS course_title,l.title,l.begins_at,l.status
+                FROM live_lectures l JOIN courses c ON c.id=l.course_id AND c.status<>'ARCHIVED'
+                JOIN teacher_courses t ON t.course_id=c.id AND t.teacher_id=l.teacher_id AND t.revoked_at IS NULL
+                WHERE l.teacher_id=:teacher AND (:course=0 OR l.course_id=:course) AND (:before=0 OR l.id<:before)
+                ORDER BY l.id DESC LIMIT 50
+                """).param("teacher", teacher).param("course", course).param("before", before).query((row, index) -> new TeachingSchedule(
+                row.getLong("id"), row.getLong("course_id"), row.getString("course_title"), row.getString("title"),
+                row.getTimestamp("begins_at").toInstant(), row.getString("status"))).list();
+    }
+
+    Lecture teachingLecture(long course, long id, long teacher) {
+        access.teacher(course, teacher);
+        return db.sql("SELECT * FROM live_lectures WHERE course_id=? AND id=? AND teacher_id=?")
+                .params(course, id, teacher).query(LiveLectures::view).optional().orElseThrow(LiveLectures::missing);
     }
 
     List<Lecture> adminList(long course) {
@@ -68,7 +88,7 @@ public class LiveLectures {
                 SELECT l.id,c.id AS course_id,c.title AS course_title,l.title,l.begins_at,l.duration_minutes,l.status
                 FROM live_lectures l JOIN courses c ON c.id=l.course_id
                 WHERE l.status<>'CANCELLED' AND c.status<>'ARCHIVED' AND (
-                    :scope='admin' OR (:scope='teacher' AND EXISTS (
+                    :scope='admin' OR (:scope='teacher' AND l.teacher_id=:actor AND EXISTS (
                         SELECT 1 FROM teacher_courses t WHERE t.course_id=c.id AND t.teacher_id=:actor AND t.revoked_at IS NULL
                     )) OR (:scope='student' AND c.status='PUBLISHED' AND EXISTS (
                         SELECT 1 FROM enrollments e WHERE e.course_id=c.id AND e.student_id=:actor AND e.revoked_at IS NULL

@@ -58,6 +58,12 @@ Set `AI_BUDDY_OWNER_EMAIL` in your local configuration to prefill the email prom
 
 For an existing installation, the original bootstrapped administrator remains the owner. If the installation needs a different owner, invite and activate that administrator first, then run the same bootstrap command with `--transfer-owner`. Enter the new owner's email and the current owner's password at the interactive prompts. Transfers are audited and are not available through the website.
 
+### Bootstrap an owner on a hosted installation
+
+For a fresh database, configure `AI_BUDDY_BOOTSTRAP_OWNER=true`, `AI_BUDDY_OWNER_NAME`, and `AI_BUDDY_OWNER_EMAIL` in the service settings. Inject `AI_BUDDY_OWNER_PASSWORD` through the hosting platform’s secret store (for example, AWS Secrets Manager on ECS). Start the API, sign in with that email and password, then remove the bootstrap flag and password from the deployment settings. The startup step creates at most one protected owner; it does not overwrite accounts or reset a password on restart.
+
+If you migrate the database, the existing accounts and protected owner move with it. To add another administrator, sign in and choose **Manage administrators → Invite administrator**. Configure the public HTTPS web origin and outgoing mail on the new host before sending invitations. Use UTC for MySQL connections, as the local profile does (`connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`). If a pending invitation is invalid, use **Resend invitation** and open the newest email from that installation; older links and temporary passwords stop working after resend.
+
 ### Enable local video processing
 
 After building the backend JAR, run this from the repository root:

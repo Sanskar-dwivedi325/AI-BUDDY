@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { get } from '../identity/api';
 import { Cover, CourseCards, courseHref, Load } from './course-ui';
 import type { Course } from './course-ui';
+import { useCarouselRotation } from './DashboardSlides';
 
 export function useWorkspaceCourses(scope: 'student' | 'teacher', initial: Course[]) {
   const [loaded, setLoaded] = useState<Course[]>();
@@ -55,23 +56,15 @@ export function PopularCourses() {
   </div>;
 }
 
-export function CourseCarousel({ courses, role }: { courses: Course[]; role?: 'STUDENT' | 'TEACHER' }) {
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [hover, setHover] = useState(false);
-  const [focused, setFocused] = useState(false);
+export function CourseCarousel({ courses, role, rotation }: {
+  courses: Course[]; role?: 'STUDENT' | 'TEACHER'; rotation?: ReturnType<typeof useCarouselRotation>;
+}) {
+  const standalone = useCarouselRotation(courses, rotation ? undefined : 1_000);
+  const { index, move, paused, togglePause, setHovered, setFocused } = rotation ?? standalone;
   const start = useRef<{ x: number; y: number } | null>(null);
   const count = courses.length;
-  const course = count ? courses[index % count] : undefined;
+  const course = courses[index];
   const label = role === 'TEACHER' ? 'Assigned course' : role === 'STUDENT' ? 'Continue learning' : 'Popular course';
-
-  useEffect(() => {
-    if (count < 2 || paused || hover || focused) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) setIndex(current => (current + 1) % count);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [count, focused, hover, paused]);
 
   if (!course) return <section className="dashboard-hero">
     <div><h2>{role === 'TEACHER' ? 'No courses assigned yet' : 'Find your next course'}</h2>
@@ -82,9 +75,8 @@ export function CourseCarousel({ courses, role }: { courses: Course[]; role?: 'S
     <Cover course={{ cover: 'LEARNING' }} />
   </section>;
 
-  function move(step: number) { setIndex(current => (current + count + step) % count); }
   return <section className="course-carousel" aria-label={`${label} carousel`}
-    onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
     onFocusCapture={() => setFocused(true)}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
     <div className="dashboard-hero" onTouchStart={event => {
@@ -106,10 +98,10 @@ export function CourseCarousel({ courses, role }: { courses: Course[]; role?: 'S
     </div>
     {count > 1 && <div className="carousel-controls">
       <button type="button" aria-label="Previous course" onClick={() => move(-1)}>‹</button>
-      <span>{index % count + 1} / {count}</span>
+      <span>{index + 1} / {count}</span>
       <button type="button" aria-label="Next course" onClick={() => move(1)}>›</button>
       <button type="button" aria-label={paused ? 'Resume course rotation' : 'Pause course rotation'}
-        onClick={() => setPaused(value => !value)}>{paused ? '▶' : 'Ⅱ'}</button>
+        onClick={togglePause}>{paused ? '▶' : 'Ⅱ'}</button>
     </div>}
   </section>;
 }

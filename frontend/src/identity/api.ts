@@ -26,10 +26,12 @@ const messages: Record<number, string> = {
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, detail?: string) {
+  constructor(status: number, detail?: string, code?: string) {
     super(detail ?? messages[status] ?? 'The service is unavailable. Try again.');
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -39,7 +41,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const body: unknown = await response.json().catch(() => null);
     const detail = response.status < 500 && typeof body === 'object' && body !== null
       && 'detail' in body && typeof body.detail === 'string' ? body.detail : undefined;
-    throw new ApiError(response.status, detail);
+    const code = response.status < 500 && typeof body === 'object' && body !== null
+      && 'code' in body && typeof body.code === 'string' ? body.code : undefined;
+    throw new ApiError(response.status, detail, code);
   }
   if (response.status === 204 || response.status === 202) return undefined as T;
   return response.json() as Promise<T>;

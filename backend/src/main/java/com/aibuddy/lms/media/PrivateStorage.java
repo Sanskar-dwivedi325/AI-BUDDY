@@ -29,24 +29,30 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @Component
 public class PrivateStorage {
     private final String endpoint;
+    private final String signingEndpoint;
     private final String bucket;
     private final String accessKey;
     private final String secretKey;
+    private final String region;
     private final boolean createLocal;
     private final String webOrigin;
     private S3Client client;
     private S3Presigner signer;
 
     PrivateStorage(@Value("${ai-buddy.media.endpoint:}") String endpoint,
+                   @Value("${ai-buddy.media.signing-endpoint:}") String signingEndpoint,
                    @Value("${ai-buddy.media.bucket:}") String bucket,
                    @Value("${ai-buddy.media.access-key:}") String accessKey,
                    @Value("${ai-buddy.media.secret-key:}") String secretKey,
+                   @Value("${ai-buddy.media.region:}") String region,
                    @Value("${ai-buddy.media.create-local-bucket:false}") boolean createLocal,
                    @Value("${ai-buddy.identity.web-origin:}") String webOrigin) {
         this.endpoint = endpoint;
+        this.signingEndpoint = signingEndpoint;
         this.bucket = bucket;
         this.accessKey = accessKey;
         this.secretKey = secretKey;
+        this.region = region;
         this.createLocal = createLocal;
         this.webOrigin = webOrigin;
     }
@@ -119,8 +125,28 @@ public class PrivateStorage {
 
     private synchronized void connect() {
         if (signer != null) return;
-        if (endpoint.isBlank() || bucket.isBlank() || accessKey.isBlank() || secretKey.isBlank()) throw unavailable();
+        if (bucket.isBlank()) throw unavailable();
+        if (endpoint.isBlank()) {
+            if (region.isBlank() || createLocal || !accessKey.isBlank() || !secretKey.isBlank() || !signingEndpoint.isBlank()) throw unavailable();
+            // With no custom endpoint, use regional AWS S3 and the SDK's default credential chain.
+            var awsRegion = Region.of(region);
+            var fresh = S3Client.builder().region(awsRegion)
+                    .overrideConfiguration(settings -> settings.apiCallTimeout(Duration.ofMinutes(3))).build();
+            try {
+                signer = S3Presigner.builder().region(awsRegion).build();
+                client = fresh;
+            } catch (RuntimeException error) {
+                fresh.close();
+                throw unavailable();
+            }
+            return;
+        }
+        if (accessKey.isBlank() || secretKey.isBlank()) throw unavailable();
         var uri = URI.create(endpoint);
+        var signerUri = signingEndpoint.isBlank() ? uri : URI.create(signingEndpoint);
+        if (!signingEndpoint.isBlank() && (!"https".equals(signerUri.getScheme()) || signerUri.getHost() == null
+                || signerUri.getUserInfo() != null || signerUri.getRawQuery() != null || signerUri.getRawFragment() != null
+                || !(signerUri.getPath().isEmpty() || "/".equals(signerUri.getPath())))) throw unavailable();
         if (createLocal && !("127.0.0.1".equals(uri.getHost()) || "localhost".equals(uri.getHost()))) {
             throw unavailable();
         }
@@ -143,7 +169,7 @@ public class PrivateStorage {
                                     .allowedMethods("PUT", "GET", "HEAD").allowedHeaders("*").build()).build()));
                 }
             }
-            signer = S3Presigner.builder().endpointOverride(uri).region(Region.US_EAST_1)
+            signer = S3Presigner.builder().endpointOverride(signerUri).region(Region.US_EAST_1)
                     .credentialsProvider(credentials).serviceConfiguration(pathStyle).build();
             client = fresh;
         } catch (RuntimeException error) {

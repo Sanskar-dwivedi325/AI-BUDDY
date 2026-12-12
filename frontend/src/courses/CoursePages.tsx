@@ -60,7 +60,8 @@ function List({ endpoint, path, title, profile, pickCourse }: {
           </tr>)}</tbody>
         </table></div>
         : <CourseCards courses={courses} role={role}
-            link={pickCourse ? (course) => `/admin/courses/${course.id}/teachers` : undefined} />}
+            link={pickCourse ? (course) => `/admin/courses/${course.id}/teachers` : undefined}
+            action={role === 'TEACHER' ? course => <a className="course-card-action" href={`/teacher/courses/${course.id}/live?view=attendance`}>Attendance</a> : undefined} />}
       <Paging previous={before !== '0' ? query(path, { q: search }) : undefined}
         next={courses.length === 24 ? query(path, { q: search, before: String(courses.at(-1)!.id) }) : undefined} />
     </>}</Load>
@@ -105,12 +106,12 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
   if (messages) return <CourseMessages scope={role === 'TEACHER' ? 'teacher' : 'student'} course={messages[2]} />;
   const assistant = /^\/student\/courses\/(\d+)\/assistant$/.exec(path);
   if (assistant) return <CourseAssistant course={assistant[1]} />;
-  const gradebook = /^\/teacher\/courses\/(\d+)\/gradebook$/.exec(path);
-  if (gradebook) return <Gradebook course={gradebook[1]} />;
+  const gradebook = /^\/(teacher|admin)\/courses\/(\d+)\/gradebook$/.exec(path);
+  if (gradebook) return <Gradebook course={gradebook[2]} scope={role === 'ADMIN' ? 'admin' : 'teacher'} />;
   const certificates = /^\/(student|admin)\/courses\/(\d+)\/certificates$/.exec(path);
   if (certificates) return <Certificates scope={role === 'ADMIN' ? 'admin' : 'student'} course={certificates[2]} />;
-  const assessment = /^\/(student|teacher)\/courses\/(\d+)\/assessments$/.exec(path);
-  if (assessment) return <Assessments course={assessment[2]} teacher={role === 'TEACHER'} />;
+  const assessment = /^\/(student|teacher|admin)\/courses\/(\d+)\/assessments$/.exec(path);
+  if (assessment) return <Assessments course={assessment[2]} scope={role.toLowerCase() as 'student' | 'teacher' | 'admin'} />;
   const quiz = /^\/teacher\/courses\/(\d+)\/quizzes\/(\d+|new)$/.exec(path);
   if (quiz) return <QuizEditor course={quiz[1]} id={quiz[2]} />;
   const attempt = /^\/student\/courses\/(\d+)\/attempts\/(\d+)$/.exec(path);
@@ -121,6 +122,8 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
   if (path === `/${scope}/live` || path === `/${scope}/attendance`) {
     return <LiveCourses scope={scope} attendance={path.endsWith('/attendance')} />;
   }
+  const lecture = /^\/teacher\/courses\/(\d+)\/live\/(\d+)$/.exec(path);
+  if (lecture) return <CourseLive scope="teacher" course={lecture[1]} lecture={lecture[2]} />;
   const live = /^\/(teacher|student|admin)\/courses\/(\d+)\/live(?:\/(\d+)\/attendance(?:\/imports\/(\d+))?)?$/.exec(path);
   if (live) return live[3] ? <AttendancePage scope={scope} course={live[2]} lecture={live[3]} importId={live[4]} />
     : <CourseLive scope={scope} course={live[2]} />;
@@ -139,6 +142,13 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
   if (path === '/admin/students') return <Students />;
   if (path === '/admin/enrollments') return <Load<Enrollment[]> endpoint={path}>{(items) => <>
     <PageHeading title="Enrollments" description="Review the 50 most recent course enrollments." />
+    <EnrollmentTable items={items} />
+  </>}</Load>;
+  const courseEnrollments = /^\/admin\/courses\/(\d+)\/enrollments$/.exec(path);
+  if (courseEnrollments) return <Load<Enrollment[]> endpoint={path}>{items => <>
+    <PageHeading title="Course enrollments" description="Review the 50 most recent enrollments for this course.">
+      <a className="button-outline" href={`/admin/courses/${courseEnrollments[1]}`}>Back to course</a>
+    </PageHeading>
     <EnrollmentTable items={items} />
   </>}</Load>;
 
@@ -192,16 +202,12 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
       {role === 'TEACHER' && <a className="workspace-button" href={`/teacher/courses/${course.id}/students`}>View students</a>}
       {(role === 'TEACHER' || role === 'ADMIN') && course.status === 'PUBLISHED' && <a className="button-outline"
         href={`/${role.toLowerCase()}/courses/${course.id}/analytics`}>Course analysis</a>}
-      {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
-        href={`/${role.toLowerCase()}/courses/${course.id}/live`}>Live lectures</a>}
-      {(role === 'STUDENT' || role === 'TEACHER') && <a className="button-outline"
-        href={`/${role.toLowerCase()}/courses/${course.id}/assessments`}>Assessments</a>}
-      {role === 'TEACHER' && <a className="button-outline" href={`/teacher/courses/${course.id}/gradebook`}>Gradebook</a>}
       {(role === 'ADMIN' || role === 'STUDENT') && <a className="button-outline"
         href={`/${role.toLowerCase()}/courses/${course.id}/certificates`}>Certificates</a>}
       {!role && course.enrolled && <a className="workspace-button" href={courseHref(course, 'STUDENT')}>Open course</a>}
       {!role && !course.enrolled && course.enrollmentOpen && <a className="workspace-button" href={`/student/courses/${course.id}/enroll`}>Enroll now</a>}
     </PageHeading>
+    {role && <CourseTasks course={course} role={role} />}
     {(role === 'STUDENT' || role === 'TEACHER') && <nav className="workspace-actions" aria-label="Course community">
       <a href={`/${role.toLowerCase()}/courses/${course.id}/discussions`}>Discussions</a>
       <a href={`/${role.toLowerCase()}/courses/${course.id}/messages`}>Messages</a>
@@ -228,6 +234,21 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
       </section>
     </div>}
   </>;
+}
+
+function CourseTasks({ course, role }: { course: Course; role: Role }) {
+  const base = courseHref(course, role);
+  const tasks = [['Live lectures', '/live?view=videos'], ['Live schedule', '/live'],
+    ['Attendance', '/live?view=attendance'], ['Assignments', '/assessments#assignments'], ['Quizzes', '/assessments#quizzes']];
+  if (role !== 'STUDENT') tasks.push(['Gradebook', '/gradebook']);
+  if (role === 'TEACHER') tasks.push(['Add video lesson', '/lessons/new']);
+  if (role === 'ADMIN') tasks.push(['Enrollments', '/enrollments']);
+  if (role === 'STUDENT') tasks.push(['Progress', '/assessments']);
+  return <nav className="course-task-grid" aria-label="Course tasks">
+    {tasks.map(([label, path]) => <a className="workspace-panel course-task" key={label} href={base + path}>
+      {label}<span aria-hidden="true">→</span>
+    </a>)}
+  </nav>;
 }
 
 function EnrollmentConfirm({ course }: { course: Course }) {

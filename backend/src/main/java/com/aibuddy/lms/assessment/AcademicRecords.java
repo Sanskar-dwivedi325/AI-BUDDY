@@ -37,23 +37,32 @@ class AcademicRecords {
 
     List<Points> gradebook(long course,long teacher,long after) {
         access.teacher(course,teacher);
+        return gradebook(course,after);
+    }
+
+    List<Points> gradebook(long course,long after) {
         return db.sql("""
-                SELECT u.id,u.full_name,
-                    COALESCE((SELECT SUM(s.marks) FROM assignments a JOIN assignment_submissions s
-                      ON s.id=(SELECT latest.id FROM assignment_submissions latest
-                        WHERE latest.assignment_id=a.id AND latest.student_id=u.id AND latest.released_at IS NOT NULL
+                WITH manual_marks AS (
+                    SELECT e.student_id,a.assessment_kind,SUM(a.max_marks) AS max_marks,SUM(s.marks) AS marks
+                    FROM enrollments e JOIN assignments a ON a.course_id=e.course_id AND a.published_at IS NOT NULL
+                    LEFT JOIN assignment_submissions s ON s.id=(SELECT latest.id FROM assignment_submissions latest
+                        WHERE latest.assignment_id=a.id AND latest.student_id=e.student_id AND latest.released_at IS NOT NULL
                         ORDER BY latest.number DESC LIMIT 1)
-                      WHERE a.course_id=e.course_id AND a.published_at IS NOT NULL),0) AS assignment_marks,
-                    COALESCE((SELECT SUM(a.max_marks) FROM assignments a
-                      WHERE a.course_id=e.course_id AND a.published_at IS NOT NULL),0) AS assignment_max,
-                    COALESCE((SELECT SUM((SELECT MAX(qa.score) FROM quiz_attempts qa
+                    WHERE e.course_id=:course AND e.revoked_at IS NULL AND e.student_id>:after
+                    GROUP BY e.student_id,a.assessment_kind
+                )
+                SELECT u.id,u.full_name,
+                    COALESCE(a.marks,0) AS assignment_marks,COALESCE(a.max_marks,0) AS assignment_max,
+                    COALESCE(m.marks,0)+COALESCE((SELECT SUM((SELECT MAX(qa.score) FROM quiz_attempts qa
                       WHERE qa.quiz_id=q.id AND qa.student_id=u.id AND qa.submitted_at IS NOT NULL))
                       FROM quizzes q WHERE q.course_id=e.course_id AND q.published_at IS NOT NULL),0) AS quiz_marks,
-                    COALESCE((SELECT SUM(JSON_LENGTH(q.questions)) FROM quizzes q
+                    COALESCE(m.max_marks,0)+COALESCE((SELECT SUM(COALESCE(q.max_points,JSON_LENGTH(q.questions))) FROM quizzes q
                       WHERE q.course_id=e.course_id AND q.published_at IS NOT NULL),0) AS quiz_max
                 FROM enrollments e JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
-                WHERE e.course_id=? AND e.revoked_at IS NULL AND u.id>? ORDER BY u.id LIMIT 100
-                """).params(course,after).query((row,index)-> new Points(row.getLong(1),row.getString(2),
+                LEFT JOIN manual_marks a ON a.student_id=u.id AND a.assessment_kind='ASSIGNMENT'
+                LEFT JOIN manual_marks m ON m.student_id=u.id AND m.assessment_kind='QUIZ'
+                WHERE e.course_id=:course AND e.revoked_at IS NULL AND u.id>:after ORDER BY u.id LIMIT 100
+                """).param("course",course).param("after",after).query((row,index)-> new Points(row.getLong(1),row.getString(2),
                 row.getInt(3),row.getInt(4),row.getInt(5),row.getInt(6))).list();
     }
 
@@ -149,11 +158,12 @@ class AcademicRecords {
                     AND l.deleted_at IS NULL AND l.published_at IS NOT NULL
                     AND NOT EXISTS(SELECT 1 FROM lesson_progress p WHERE p.lesson_id=l.id AND p.student_id=:student AND p.completed_at IS NOT NULL))
                   AND NOT EXISTS(SELECT 1 FROM assignments a WHERE a.course_id=:course AND a.published_at IS NOT NULL
-                    AND COALESCE((SELECT s.released_at IS NOT NULL FROM assignment_submissions s
+                    AND COALESCE((SELECT s.released_at IS NOT NULL AND (a.assessment_kind='ASSIGNMENT' OR s.marks*100>=:pass*a.max_marks)
+                        FROM assignment_submissions s
                         WHERE s.assignment_id=a.id AND s.student_id=:student ORDER BY s.number DESC LIMIT 1),FALSE)=FALSE)
                   AND NOT EXISTS(SELECT 1 FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL
                     AND NOT EXISTS(SELECT 1 FROM quiz_attempts a WHERE a.quiz_id=q.id AND a.student_id=:student
-                        AND a.submitted_at IS NOT NULL AND a.score*100>=:pass*JSON_LENGTH(q.questions)))
+                        AND a.submitted_at IS NOT NULL AND a.score*100>=:pass*COALESCE(q.max_points,JSON_LENGTH(q.questions))))
                 """).param("course",course).param("student",student).param("pass",pass).query(Boolean.class).single();
     }
 

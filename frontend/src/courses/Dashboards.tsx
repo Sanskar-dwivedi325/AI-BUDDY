@@ -1,19 +1,23 @@
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Profile } from '../identity/api';
 import { CourseRows, humanStatus, Load, PageHeading, Pill } from './course-ui';
 import type { Course, Person } from './course-ui';
 import { initials } from './WorkspaceShell';
-import { CourseProgressCharts } from './ProgressCharts';
+import { CourseProgressCard, usePrepareCourseProgress, useProgressCache } from './ProgressCharts';
 import { DashboardAnalytics, DashboardContacts } from './AnalyticsPages';
 import { CourseCarousel, StudentCourseCarousel, useWorkspaceCourses } from './CourseCarousel';
+import { DashboardSlides, useCarouselRotation } from './DashboardSlides';
 
 type DailyActivity = { date: string; lessonsCompleted: number };
+type UpcomingLecture = { id: number; courseId: number; courseTitle: string; title: string;
+  beginsAt: string; durationMinutes: number };
 
 type Dashboard = {
   courses: number; students: number | null; teachers: number | null; recentCourses: Course[];
   recentTeachers: Person[]; activity: { action: string; courseTitle: string; occurredAt: string }[];
-  upcomingLecture: { courseId: number; courseTitle: string; title: string;
-    beginsAt: string; durationMinutes: number } | null;
+  upcomingLectures?: UpcomingLecture[];
+  lecturesToday: number | null;
   studentMetrics: { lessonsCompleted: number; present: number; absent: number; weeklyActivity?: DailyActivity[] } | null;
 };
 
@@ -23,9 +27,36 @@ const activityLabel: Record<string, string> = {
   STUDENT_ENROLLED: 'Student enrolled', ENROLLMENT_REVOKED: 'Enrollment revoked',
   ENROLLMENT_RESTORED: 'Enrollment restored',
 };
-const studentDashboardRefreshMs = 20_000;
+const dashboardRefreshMs = 20_000;
 const weekdayLabel = new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'UTC' });
 const fullDayLabel = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const noLectures: UpcomingLecture[] = [];
+
+function UpcomingLectures({ lectures }: { lectures: UpcomingLecture[] }) {
+  const [now, setNow] = useState(Date.now);
+  const upcoming = lectures.filter(lecture => Date.parse(lecture.beginsAt) > now);
+  const nextStart = upcoming[0] ? Date.parse(upcoming[0].beginsAt) : undefined;
+  useEffect(() => {
+    if (nextStart === undefined) return;
+    const update = () => setNow(Date.now());
+    const timer = window.setTimeout(update, Math.min(Math.max(0, nextStart - Date.now()), 2_147_483_647));
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [nextStart, now]);
+  return <Panel title="Upcoming live lectures" icon="▦">
+    {upcoming.length ? <DashboardSlides items={upcoming} label="upcoming lecture">{lecture =>
+      <div className="dashboard-live-event linked-panel">
+        <h3><a className="stretched-course-link" href={`/student/courses/${lecture.courseId}/live`}>{lecture.title}</a></h3>
+        <p className="muted">{lecture.courseTitle}</p>
+        <p><time dateTime={lecture.beginsAt}>{new Date(lecture.beginsAt).toLocaleString()}</time> · {lecture.durationMinutes} min</p>
+      </div>
+    }</DashboardSlides> : <p className="muted">No upcoming live lectures in your enrolled courses.</p>}
+    <a href="/student/live">View live lectures</a>
+  </Panel>;
+}
 
 function WeeklyActivity({ days }: { days: DailyActivity[] }) {
   const maximum = Math.max(1, ...days.map(day => day.lessonsCompleted));
@@ -54,43 +85,50 @@ function WeeklyActivity({ days }: { days: DailyActivity[] }) {
   </figure>;
 }
 
-function Metrics({ values }: { values: [string, string, number | string | null][] }) {
-  return <dl className="dashboard-metrics">{values.map(([icon, label, value]) => <div key={label}>
+function Metrics({ values }: { values: [string, string, number | string | null, string][] }) {
+  return <dl className="dashboard-metrics">{values.map(([icon, label, value, href]) => <div key={label} className="linked-panel">
     <span aria-hidden="true">{icon}</span>
-    <div><dt>{label}</dt><dd>{value ?? <><span aria-hidden="true">—</span><span className="visually-hidden">Not available</span></>}</dd></div>
+    <div><dt><a className="stretched-course-link" href={href}>{label}</a></dt><dd>{value ?? <><span aria-hidden="true">—</span><span className="visually-hidden">Not available</span></>}</dd></div>
   </div>)}</dl>;
 }
 
-function Panel({ title, children, icon }: { title: string; children: ReactNode; icon?: string }) {
-  return <section className="workspace-panel"><h2>
-    {icon && <span className="dashboard-panel-icon" aria-hidden="true">{icon}</span>}{title}
+function Panel({ title, children, icon, href }: { title: string; children: ReactNode; icon?: string; href?: string }) {
+  return <section className={`workspace-panel${href ? ' linked-panel' : ''}`}><h2>
+    {icon && <span className="dashboard-panel-icon" aria-hidden="true">{icon}</span>}
+    {href ? <a className="stretched-course-link" href={href}>{title}</a> : title}
   </h2>{children}</section>;
 }
 
-function Deferred({ title, message, icon }: { title: string; message: string; icon: string }) {
-  return <Panel title={title} icon={icon}><p className="muted">{message}</p></Panel>;
-}
-
 export function DashboardPage({ profile }: { profile: Profile }) {
-  const endpoint = `/${profile.role.toLowerCase()}/dashboard`;
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const endpoint = profile.role === 'TEACHER' ? `/teacher/dashboard?timeZone=${encodeURIComponent(timeZone)}`
+    : `/${profile.role.toLowerCase()}/dashboard`;
   return <Load<Dashboard> endpoint={endpoint} loading="Loading your dashboard…"
-    refreshMs={profile.role === 'STUDENT' ? studentDashboardRefreshMs : undefined}>{data =>
+    refreshMs={profile.role === 'ADMIN' ? undefined : dashboardRefreshMs}>{data =>
     profile.role === 'ADMIN' ? <AdminDashboard data={data} /> : <LearningDashboard data={data} profile={profile} />
   }</Load>;
 }
 
 function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profile }) {
   const teacher = profile.role === 'TEACHER';
-  const first = data.recentCourses[0];
   const courses = useWorkspaceCourses(teacher ? 'teacher' : 'student', data.recentCourses);
+  const { entries, load } = useProgressCache(dashboardRefreshMs);
+  const rotation = useCarouselRotation(courses, teacher ? undefined : 2_000, id => entries[id] !== undefined);
+  const selected = courses[rotation.index];
+  const next = courses[(rotation.index + 1) % courses.length];
+  const previous = courses[(rotation.index + courses.length - 1) % courses.length];
+  usePrepareCourseProgress(load, dashboardRefreshMs, teacher ? undefined : selected?.id,
+    teacher ? undefined : next?.id, teacher ? undefined : previous?.id);
+  const shortcutCourse = teacher ? data.recentCourses[0] : selected;
   const myCourses = teacher ? '/teacher/courses' : '/student/courses';
   const progress = data.studentMetrics;
   const marked = progress ? progress.present + progress.absent : 0;
   const attendance = !progress ? null : marked ? `${Math.round(progress.present * 100 / marked)}%` : 'No marks';
   const metrics = <Metrics values={teacher
-    ? [['▤', 'Assigned courses', data.courses], ['♙', 'Students', data.students], ['▦', 'Lectures today', null]]
-    : [['▤', 'Enrolled courses', data.courses], ['◇', 'Lessons completed', progress?.lessonsCompleted ?? null],
-      ['▦', 'Attendance', attendance]]} />;
+    ? [['▤', 'Assigned courses', data.courses, myCourses], ['♙', 'Students', data.students, '/teacher/students'],
+      ['▦', 'Lectures today', data.lecturesToday, '/teacher/live']]
+    : [['▤', 'Enrolled courses', data.courses, myCourses], ['◇', 'Lessons completed', progress?.lessonsCompleted ?? null, myCourses],
+      ['▦', 'Attendance', attendance, '/student/attendance']]} />;
   return <>
     <PageHeading title={teacher ? 'Your teaching day' : `Welcome back, ${profile.name.split(/\s+/)[0]}`}
       description={teacher ? `${profile.name} · Your courses and upcoming lectures` : 'A little progress, every day.'}>
@@ -99,9 +137,15 @@ function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profil
       {teacher && <a className="workspace-button" href="/teacher/support">Contact admin</a>}
     </PageHeading>
     {teacher && metrics}
+    {teacher && <DashboardAnalytics scope="teacher" />}
+    {!teacher && <div className="dashboard-progress">
+      <DashboardSlides items={courses} label="course progress" rotation={rotation}>{course => <CourseProgressCard
+        data={entries[course.id]} courseTitle={course.title} retry={() => { void load(course.id, true); }} />}</DashboardSlides>
+      {progress?.weeklyActivity?.length === 7 && <WeeklyActivity days={progress.weeklyActivity} />}
+    </div>}
     <div className="dashboard-grid">
       <div className="dashboard-primary">
-        <CourseCarousel courses={courses} role={teacher ? 'TEACHER' : 'STUDENT'} />
+        <CourseCarousel courses={courses} role={teacher ? 'TEACHER' : 'STUDENT'} rotation={teacher ? undefined : rotation} />
         {!teacher && metrics}
         <DashboardContacts scope={teacher ? 'teacher' : 'student'} />
         <section className="dashboard-courses">
@@ -111,28 +155,20 @@ function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profil
         </section>
       </div>
       <div className="dashboard-stack">
-        {teacher ? <Panel title="Course attendance" icon="▦">
+        {teacher ? <Panel title="Course attendance" icon="▦" href="/teacher/attendance">
             <p className="muted">Review published attendance or upload marks for a live lecture.</p>
-            <a className="button-outline" href="/teacher/attendance">Open attendance</a>
           </Panel>
-          : <Panel title="Upcoming live lectures" icon="▦">
-            {data.upcomingLecture ? <div className="dashboard-live-event">
-              <h3>{data.upcomingLecture.title}</h3>
-              <p className="muted">{data.upcomingLecture.courseTitle}</p>
-              <p><time dateTime={data.upcomingLecture.beginsAt}>
-                {new Date(data.upcomingLecture.beginsAt).toLocaleString()}
-              </time> · {data.upcomingLecture.durationMinutes} min</p>
-              <a className="button-outline" href={`/student/courses/${data.upcomingLecture.courseId}/live`}>View live lectures</a>
-            </div> : <p className="muted">No upcoming live lectures in your enrolled courses.</p>}
-          </Panel>}
-        <Deferred title={teacher ? 'Recording ready' : 'Latest recording'} message="No recordings available." icon="▣" />
-        <Deferred title={teacher ? 'Student work' : 'Due next'} message="No assignments available." icon="▤" />
-        {progress?.weeklyActivity?.length === 7 && <WeeklyActivity days={progress.weeklyActivity} />}
+          : <UpcomingLectures lectures={data.upcomingLectures ?? noLectures} />}
+        {shortcutCourse && <>
+          <Panel title="Live lecture videos" icon="▣" href={`${myCourses}/${shortcutCourse.id}/live?view=videos`}>
+            <p className="muted">{shortcutCourse.title}</p>
+          </Panel>
+          <Panel title="Assessments" icon="▤" href={`${myCourses}/${shortcutCourse.id}/assessments`}>
+            <p className="muted">{shortcutCourse.title}</p>
+          </Panel>
+        </>}
       </div>
     </div>
-    {teacher && <DashboardAnalytics scope="teacher" />}
-    {!teacher && first && <div className="dashboard-progress"><CourseProgressCharts course={String(first.id)}
-      courseTitle={first.title} refreshMs={studentDashboardRefreshMs} /></div>}
   </>;
 }
 
@@ -146,7 +182,8 @@ function AdminDashboard({ data }: { data: Dashboard }) {
     </PageHeading>
     <DashboardAnalytics scope="admin" />
     <DashboardContacts scope="admin" />
-    <Metrics values={ [['♙', 'Students', data.students], ['◇', 'Teachers', data.teachers], ['▤', 'Courses', data.courses]] } />
+    <Metrics values={ [['♙', 'Students', data.students, '/admin/students'], ['◇', 'Teachers', data.teachers, '/admin/teachers'],
+      ['▤', 'Courses', data.courses, '/admin/courses']] } />
     <div className="dashboard-grid admin-dashboard">
       <section className="workspace-panel flush">
         <header className="panel-heading blush"><h2>Teaching team</h2><a href="/admin/teachers">Manage teachers</a></header>

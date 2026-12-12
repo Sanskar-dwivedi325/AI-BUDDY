@@ -32,7 +32,10 @@ import com.aibuddy.lms.community.CourseNotifications;
 @Service
 public class QuizService {
     record Question(@NotBlank @Size(max=500) String prompt,
-                    @NotNull @Size(min=2,max=8) List<@NotBlank @Size(max=240) String> options, @Min(0) int correct) {}
+                    @NotNull @Size(min=2,max=8) List<@NotBlank @Size(max=240) String> options, @Min(0) int correct,
+                    @Min(1) @Max(100) Integer points) {
+        Question { if (points == null) points = 1; }
+    }
     record Prompt(String prompt, List<String> options) {}
     record Draft(@NotBlank @Size(max=160) String title, @Min(1) @Max(180) int durationMinutes,
                  @Min(1) @Max(5) int maxAttempts, @NotNull Instant opensAt, @NotNull Instant closesAt,
@@ -63,6 +66,10 @@ public class QuizService {
     List<Summary> list(long course, long actor, boolean teach) {
         if (teach) access.teacher(course, actor);
         else access.student(course, actor);
+        return list(course, teach);
+    }
+
+    List<Summary> list(long course, boolean teach) {
         return db.sql("SELECT * FROM quizzes WHERE course_id=? AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
                 .params(course, teach).query(QuizService::summary).list();
     }
@@ -79,10 +86,10 @@ public class QuizService {
         validate(input);
         var key = new GeneratedKeyHolder();
         db.sql("""
-                INSERT INTO quizzes (course_id,title,duration_minutes,max_attempts,opens_at,closes_at,questions)
-                VALUES (?,?,?,?,?,?,?)
+                INSERT INTO quizzes (course_id,title,duration_minutes,max_attempts,opens_at,closes_at,questions,max_points)
+                VALUES (?,?,?,?,?,?,?,?)
                 """).params(course,input.title().strip(),input.durationMinutes(),input.maxAttempts(),
-                Timestamp.from(input.opensAt()),Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()))
+                Timestamp.from(input.opensAt()),Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),total(input.questions()))
                 .update(key,"id");
         return quiz(course,key.getKey().longValue(),false).quiz();
     }
@@ -92,10 +99,10 @@ public class QuizService {
         access.teacher(course, teacher);
         validate(input);
         if (db.sql("""
-                UPDATE quizzes SET title=?,duration_minutes=?,max_attempts=?,opens_at=?,closes_at=?,questions=?,version=version+1
+                UPDATE quizzes SET title=?,duration_minutes=?,max_attempts=?,opens_at=?,closes_at=?,questions=?,max_points=?,version=version+1
                 WHERE id=? AND course_id=? AND version=? AND published_at IS NULL
                 """).params(input.title().strip(),input.durationMinutes(),input.maxAttempts(),Timestamp.from(input.opensAt()),
-                Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),id,course,version).update() != 1) {
+                Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),total(input.questions()),id,course,version).update() != 1) {
             throw conflict("This quiz changed or was published. Reload the draft.");
         }
         return quiz(course,id,false).quiz();
@@ -181,7 +188,8 @@ public class QuizService {
         var answers = answers(row.id());
         int score = 0;
         for (int index=0; index<chosen.questions().size(); index++) {
-            if (answers.getOrDefault(index,-1) == chosen.questions().get(index).correct()) score++;
+            var question = chosen.questions().get(index);
+            if (answers.getOrDefault(index,-1) == question.correct()) score += question.points();
         }
         Instant now = Instant.now();
         db.sql("UPDATE quiz_attempts SET submitted_at=?,score=? WHERE id=? AND submitted_at IS NULL")
@@ -191,7 +199,11 @@ public class QuizService {
 
     private Attempt view(Record row, Stored chosen) {
         var prompts = chosen.questions().stream().map(question -> new Prompt(question.prompt(),question.options())).toList();
-        return new Attempt(row.id(),row.deadline(),row.submittedAt()!=null,row.score(),prompts.size(),prompts,answers(row.id()));
+        return new Attempt(row.id(),row.deadline(),row.submittedAt()!=null,row.score(),total(chosen.questions()),prompts,answers(row.id()));
+    }
+
+    private static int total(List<Question> questions) {
+        return questions.stream().mapToInt(Question::points).sum();
     }
 
     private Map<Integer,Integer> answers(long id) {

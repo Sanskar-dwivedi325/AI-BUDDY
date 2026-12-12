@@ -1,5 +1,8 @@
 package com.aibuddy.lms.course;
 
+import java.time.DateTimeException;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -155,6 +158,11 @@ class CourseController {
         return courses.enrollments();
     }
 
+    @GetMapping("/admin/courses/{id}/enrollments")
+    List<Enrollment> courseEnrollments(@PathVariable long id) {
+        return courses.enrollmentList(null, id);
+    }
+
     @PutMapping("/admin/courses/{id}/enrollments/{studentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void changeEnrollment(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id,
@@ -164,17 +172,24 @@ class CourseController {
 
     @GetMapping("/student/dashboard")
     Dashboard studentHome(@AuthenticationPrincipal SessionIdentity student) {
-        return courses.dashboard(Scope.STUDENT, student.id());
+        return courses.dashboard(Scope.STUDENT, student.id(), ZoneOffset.UTC);
     }
 
     @GetMapping("/teacher/dashboard")
-    Dashboard teacherHome(@AuthenticationPrincipal SessionIdentity teacher) {
-        return courses.dashboard(Scope.TEACHER, teacher.id());
+    Dashboard teacherHome(@AuthenticationPrincipal SessionIdentity teacher,
+                          @RequestParam(defaultValue = "UTC") String timeZone) {
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(timeZone);
+        } catch (DateTimeException invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone.");
+        }
+        return courses.dashboard(Scope.TEACHER, teacher.id(), zone);
     }
 
     @GetMapping("/admin/dashboard")
     Dashboard adminHome(@AuthenticationPrincipal SessionIdentity admin) {
-        return courses.dashboard(Scope.ADMIN, admin.id());
+        return courses.dashboard(Scope.ADMIN, admin.id(), ZoneOffset.UTC);
     }
 
     private static Long student(Authentication auth) {

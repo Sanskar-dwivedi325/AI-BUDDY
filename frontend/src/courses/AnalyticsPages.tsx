@@ -21,8 +21,8 @@ type Analysis = {
 };
 type Slice = { label: string; count: number; tone: 'accent' | 'blush' | 'amber' | 'neutral' };
 
-function MetricChart({ title, slices, empty, ring = false, detail }: {
-  title: string; slices: Slice[]; empty: string; ring?: boolean; detail?: string;
+function MetricChart({ title, slices, empty, ring = false, detail, href }: {
+  title: string; slices: Slice[]; empty: string; ring?: boolean; detail?: string; href: string;
 }) {
   const id = useId();
   const total = slices.reduce((sum, slice) => sum + slice.count, 0);
@@ -32,8 +32,8 @@ function MetricChart({ title, slices, empty, ring = false, detail }: {
     offset += count;
     return `var(--analysis-${tone}) ${start}% ${offset / total * 100}%`;
   }).join(', ') : '';
-  return <figure className="workspace-panel analysis-chart" aria-labelledby={id}>
-    <figcaption id={id}>{title}</figcaption>
+  return <figure className="workspace-panel analysis-chart linked-panel" aria-labelledby={id}>
+    <figcaption id={id}><a className="stretched-course-link" href={href}>{title}</a></figcaption>
     {total === 0 ? <p className="muted">{empty}</p> : <>
       {ring
         ? <div className="analysis-ring" aria-hidden="true" style={{ background: `conic-gradient(${stops})` }}>
@@ -48,30 +48,33 @@ function MetricChart({ title, slices, empty, ring = false, detail }: {
   </figure>;
 }
 
-function InsightCharts({ data }: { data: Analysis }) {
+function InsightCharts({ data, scope, course }: { data: Analysis; scope: Staff; course?: string }) {
   const m = data.metrics;
+  const courses = `/${scope}/courses`;
+  const base = course ? `${courses}/${course}` : courses;
+  const work = course ? `${base}/assessments` : courses;
   return <div className="analysis-grid">
-    <MetricChart title="Attendance" ring empty="No attendance marks recorded." slices={[
+    <MetricChart title="Attendance" href={course ? `${base}/live?view=attendance` : `/${scope}/attendance`} ring empty="No attendance marks recorded." slices={[
       { label: 'Present', count: m.present, tone: 'accent' },
       { label: 'Absent', count: m.absent, tone: 'amber' },
       { label: 'Recorded as unmarked', count: m.unmarked, tone: 'neutral' },
     ]} />
-    <MetricChart title="Lesson completion" ring empty="No published lessons for this roster." slices={[
+    <MetricChart title="Lesson completion" href={base} ring empty="No published lessons for this roster." slices={[
       { label: 'Completed', count: m.completedLessons, tone: 'accent' },
       { label: 'Not completed', count: m.lessons - m.completedLessons, tone: 'blush' },
     ]} />
-    <MetricChart title="Quiz submissions" empty="No published quizzes for this roster."
+    <MetricChart title="Quiz submissions" href={course ? `${work}#quizzes` : work} empty="No published quizzes for this roster."
       detail={m.averageQuizPercent != null ? `Average best score: ${Math.round(m.averageQuizPercent)}%` : undefined} slices={[
       { label: 'Submitted', count: m.submittedQuizzes, tone: 'accent' },
       { label: 'Not submitted', count: m.quizzes - m.submittedQuizzes, tone: 'neutral' },
     ]} />
-    <MetricChart title="Assignments" empty="No published assignments for this roster."
+    <MetricChart title="Assignments" href={course ? `${work}#assignments` : work} empty="No published assignments for this roster."
       detail={m.averageAssignmentPercent != null ? `Average released score: ${Math.round(m.averageAssignmentPercent)}%` : undefined} slices={[
       { label: 'Results released', count: m.releasedAssignments, tone: 'accent' },
       { label: 'Submitted, results pending', count: m.submittedAssignments - m.releasedAssignments, tone: 'amber' },
       { label: 'Not submitted', count: m.assignments - m.submittedAssignments, tone: 'neutral' },
     ]} />
-    {data.teaching && <MetricChart title="Teacher coverage" ring empty="No active teacher accounts." slices={[
+    {data.teaching && <MetricChart title="Teacher coverage" href="/admin/teachers" ring empty="No active teacher accounts." slices={[
       { label: 'Active teachers with courses', count: data.teaching.assigned, tone: 'accent' },
       { label: 'Active teachers without courses', count: data.teaching.unassigned, tone: 'neutral' },
     ]} />}
@@ -147,7 +150,7 @@ export function DashboardAnalytics({ scope }: { scope: Staff }) {
       <div><h2>Learning analysis</h2><p className="muted">Active enrollments in published courses</p></div>
       {scope === 'admin' && <a href="/admin/teachers">Manage teachers</a>}
     </header>
-    <Load<Analysis> endpoint={`/${scope}/analytics`} refreshMs={20_000}>{data => <InsightCharts data={data} />}</Load>
+    <Load<Analysis> endpoint={`/${scope}/analytics`} refreshMs={20_000}>{data => <InsightCharts data={data} scope={scope} />}</Load>
   </section>;
 }
 
@@ -162,7 +165,7 @@ export function CourseAnalytics({ scope, course }: { scope: Staff; course: strin
       <a className="button-outline" href={student === '0' ? base : endpoint}>{student === '0' ? 'Back to course' : 'All students'}</a>
       {scope === 'teacher' && student !== '0' && <a className="workspace-button" href={`${base}/messages?with=${encodeURIComponent(student)}`}>Message student</a>}
     </PageHeading>
-    <InsightCharts data={data} />
+    <InsightCharts data={data} scope={scope} course={course} />
     {student === '0' && <section className="workspace-panel dashboard-insights">
       <h2>Course students <span className="muted">({data.metrics.students})</span></h2>
       <Load<Contact[]> endpoint={`${base}/analytic-students?after=${encodeURIComponent(after)}`}>{people => <>

@@ -98,8 +98,8 @@ export function courseHref(course: Course, role?: Role): string {
   return role ? `/${role.toLowerCase()}/courses/${course.id}` : `/courses/${course.id}`;
 }
 
-export function CourseCards({ courses, role, link }: {
-  courses: Course[]; role?: Role; link?: (course: Course) => string;
+export function CourseCards({ courses, role, link, action }: {
+  courses: Course[]; role?: Role; link?: (course: Course) => string; action?: (course: Course) => ReactNode;
 }) {
   if (!courses.length) return <p className="workspace-panel">No courses found.</p>;
   return <div className="course-grid">{courses.map((course) =>
@@ -112,6 +112,7 @@ export function CourseCards({ courses, role, link }: {
         <Pill tone={course.enrolled ? 'positive' : ''}>{course.enrolled ? 'Enrolled'
           : role === 'ADMIN' || role === 'TEACHER' ? humanStatus(course.status)
             : course.enrollmentOpen ? 'Free enrollment' : 'Enrollment closed'}</Pill>
+        {action?.(course)}
       </div>
     </article>
   )}</div>;

@@ -4,7 +4,7 @@ import { ApiError, get, post, put, remove } from '../identity/api';
 import { Cover, CourseCards, Load, PageHeading, Pill, Paging } from './course-ui';
 import type { Course } from './course-ui';
 
-type Lesson = { id: number; courseId: number; title: string; description: string; version: number;
+export type Lesson = { id: number; courseId: number; title: string; description: string; version: number;
   kind: 'LESSON' | 'RECORDING';
   status: 'DRAFT' | 'UPLOADING' | 'QUEUED' | 'PROCESSING' | 'READY' | 'PUBLISHED' | 'FAILED';
   failure: string | null; seconds: number; completed: boolean };
@@ -308,7 +308,7 @@ export async function uploadCourseVideo(endpoint: string, file: File) {
   await post(`${endpoint}/uploads/${grant.id}/complete`);
 }
 
-function LessonPlayer({ endpoint, lesson, student = false, autoPlay = false }: {
+export function LessonPlayer({ endpoint, lesson, student = false, autoPlay = false }: {
   endpoint: string; lesson: Lesson; student?: boolean; autoPlay?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);

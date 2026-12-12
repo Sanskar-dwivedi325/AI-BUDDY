@@ -35,6 +35,12 @@ class AcademicController {
         return records.gradebook(course,actor.id(),after);
     }
 
+    @GetMapping("/admin/courses/{course}/gradebook")
+    List<AcademicRecords.Points> adminGradebook(@PathVariable long course,
+                                               @RequestParam(defaultValue="0") @Min(0) long after) {
+        return records.gradebook(course,after);
+    }
+
     @GetMapping(value="/teacher/courses/{course}/gradebook.csv",produces="text/csv")
     ResponseEntity<String> gradeCsv(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
                                     @RequestParam(defaultValue="0") @Min(0) long after) {

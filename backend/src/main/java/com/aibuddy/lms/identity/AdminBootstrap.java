@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 @Profile("bootstrap")
 @ConditionalOnNotWebApplication
 class AdminBootstrap implements ApplicationRunner {
-    private record Admin(@NotBlank @Size(max = 120) String name,
+    record Admin(@NotBlank @Size(max = 120) String name,
                          @NotBlank @Size(max = 254) @Email String email) {}
 
     private final IdentityService identities;

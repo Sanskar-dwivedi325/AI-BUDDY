@@ -18,7 +18,8 @@ test('signed-in account security uses workspace navigation without a sign-in lin
   } }));
   await page.goto('/account/security');
   await expect(page.getByRole('heading', { name: 'Account security' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+  await page.getByLabel('Account menu').click();
+  await expect(page.getByRole('link', { name: 'Account security' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Update password' })).toBeVisible();
 });
@@ -29,8 +30,10 @@ for (const fixture of roles) {
     await page.route(`**/api/v1/${fixture.role}/session`, (route) => route.fulfill({ json: {
       id: 7, name: fixture.name, email: 'fixture@example.invalid', role: fixture.role.toUpperCase(), status: 'ACTIVE',
     } }));
-    await page.route(`**/api/v1/${fixture.role}/dashboard`, (route) => route.fulfill({ json: {
+    let lectureCount = 0;
+    await page.route(url => url.pathname === `/api/v1/${fixture.role}/dashboard`, (route) => route.fulfill({ json: {
       courses: 3, students: 88, teachers: 12,
+      lecturesToday: fixture.role === 'teacher' ? lectureCount : null,
       studentMetrics: fixture.role === 'student' ? { lessonsCompleted: 4, present: 5, absent: 1,
         weeklyActivity: [0, 1, 2, 0, 1, 0, 0].map((lessonsCompleted, index) => ({
           date: `2026-12-${21 + index}`, lessonsCompleted,
@@ -66,6 +69,11 @@ for (const fixture of roles) {
       await page.goto(`/${fixture.role}`);
       await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
       await expect(page.getByRole('link', { name: 'AI Buddy', exact: true })).toBeVisible();
+      await expect(page.locator('.workspace-sidebar a[href^="/account/"]')).toHaveCount(0);
+      await page.getByLabel('Account menu').click();
+      await expect(page.getByRole('link', { name: 'My profile' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Account security' })).toBeVisible();
+      await page.getByLabel('Account menu').click();
       const contactLink = page.getByRole('link', { name: new RegExp(contact.name + ' Machine Learning Foundations') });
       await expect(contactLink).toHaveAttribute('href', fixture.role === 'student'
         ? '/student/courses/701/messages?with=201' : `/${fixture.role}/courses/701/analytics?student=301`);
@@ -73,6 +81,18 @@ for (const fixture of roles) {
         await expect(page.getByRole('figure', { name: 'Quiz submissions' })).toContainText('Average best score: 78%');
         await expect(page.getByRole('figure', { name: 'Assignments' })).toContainText('Average released score: 85%');
         if (fixture.role === 'admin') await expect(page.getByRole('figure', { name: 'Teacher coverage' })).toBeVisible();
+        if (fixture.role === 'teacher') {
+          const analysis = await page.getByRole('region', { name: 'Learning analysis' }).boundingBox();
+          const courses = await page.getByRole('heading', { name: 'Assigned courses' }).boundingBox();
+          expect(analysis!.y).toBeLessThan(courses!.y);
+          const count = page.locator('.dashboard-metrics > div').filter({
+            has: page.getByRole('link', { name: 'Lectures today', exact: true }),
+          }).locator('dd');
+          await expect(count).toHaveText(String(lectureCount));
+          lectureCount += 1;
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+          await expect(count).toHaveText(String(lectureCount));
+        }
         await page.getByRole('region', { name: 'Learning analysis' })
           .screenshot({ path: info.outputPath(`analysis-${width}x${height}.png`) });
       }
@@ -86,5 +106,10 @@ for (const fixture of roles) {
       await carousel.getByRole('button', { name: 'Next enrolled course' }).click();
       await expect.poll(() => carousel.locator('.student-course-track').evaluate(track => track.scrollLeft)).toBeGreaterThan(0);
     }
+    const attendanceCard = fixture.role === 'student' ? page.locator('.dashboard-metrics > div').filter({
+      has: page.getByRole('link', { name: 'Attendance', exact: true }),
+    }) : page.getByRole('figure', { name: 'Attendance', exact: true });
+    await attendanceCard.click({ position: { x: 12, y: 12 } });
+    await expect(page).toHaveURL(new RegExp(`/${fixture.role}/attendance$`));
   });
 }

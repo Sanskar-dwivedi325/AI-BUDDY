@@ -163,6 +163,8 @@ export function Notifications() {
 function NotificationRow({ item }: { item: Notice }) {
   const [read, setRead] = useState(item.read);
   const [openError, setOpenError] = useState('');
+  const destination = new URL(item.target, location.origin);
+  if (destination.pathname.endsWith('/messages')) destination.searchParams.set('from', 'notification');
   async function markRead() {
     await post(`/notifications/${item.id}/read`);
     setRead(true);
@@ -173,17 +175,15 @@ function NotificationRow({ item }: { item: Notice }) {
     setOpenError('');
     try {
       if (!read) await markRead();
-      const destination = new URL(item.target, location.origin);
-      if (destination.pathname.endsWith('/messages')) destination.searchParams.set('from', 'notification');
       location.assign(destination.href);
     } catch {
       setOpenError('Could not mark this notification as read. Try again.');
     }
   }
 
-  return <li data-unread={!read}>
+  return <li className="linked-panel" data-unread={!read}>
         <div className="notice-heading">
-          <a href={item.target} onClick={(event) => {
+          <a className="stretched-course-link" href={destination.href} onClick={(event) => {
             if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             void open();

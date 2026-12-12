@@ -39,13 +39,13 @@ test('notification shows the course and message, links to the conversation, and 
   });
   await expect(row(1).getByText('Introduction to AI · From Example Student')).toBeVisible();
   await expect(row(1).getByText('Can you clarify the assignment?')).toBeVisible();
-  await expect(row(1).getByRole('link')).toHaveAttribute('href', target);
+  await expect(row(1).getByRole('link')).toHaveAttribute('href', new URL(`${target}&from=notification`, page.url()).href);
   await row(1).getByRole('button', { name: 'Mark as read' }).click();
   await expect(row(1)).toHaveAttribute('data-unread', 'false');
   await expect(row(2)).toHaveAttribute('data-unread', 'true');
   await expect(row(3)).toHaveAttribute('data-unread', 'true');
 
-  await row(2).getByRole('link').click();
+  await row(2).click({ position: { x: 350, y: 52 } });
   await expect(page.getByText('Course update', { exact: true })).toBeVisible();
   expect(read).toEqual(new Set([1, 2]));
   expect(threadReceipts).toBe(0);

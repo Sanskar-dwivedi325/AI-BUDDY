@@ -23,6 +23,7 @@ import com.aibuddy.lms.identity.IdentitySecurity.SessionIdentity;
 class AssessmentController {
     private static final String T = "/teacher/courses/{course}";
     private static final String S = "/student/courses/{course}";
+    private static final String A = "/admin/courses/{course}";
     record Edit(@NotNull @Min(0) Long version, @NotNull @Valid QuizService.Draft quiz) {}
 
     private final QuizService quizzes;
@@ -45,6 +46,11 @@ class AssessmentController {
     @GetMapping(S + "/quizzes")
     List<QuizService.Summary> studentQuizzes(@PathVariable long course, @AuthenticationPrincipal SessionIdentity actor) {
         return quizzes.list(course,actor.id(),false);
+    }
+
+    @GetMapping(A + "/quizzes")
+    List<QuizService.Summary> adminQuizzes(@PathVariable long course) {
+        return quizzes.list(course, false);
     }
 
     @PostMapping(T + "/quizzes")
@@ -100,10 +106,28 @@ class AssessmentController {
         return work.list(course,actor.id(),false);
     }
 
-    @PostMapping(T + "/assignments")
+    @GetMapping(A + "/assignments")
+    List<AssignmentService.Assignment> adminWork(@PathVariable long course) {
+        return work.list(course,false);
+    }
+
+    @PostMapping(value=T + "/assignments", consumes="application/json")
     AssignmentService.Assignment createWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
                                             @Valid @RequestBody AssignmentService.Draft input) {
-        return work.create(course,actor.id(),input);
+        return work.create(course,actor.id(),input,null);
+    }
+
+    @PostMapping(value=T + "/assignments", consumes="multipart/form-data")
+    AssignmentService.Assignment uploadWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
+                                            @Valid @RequestPart("draft") AssignmentService.Draft input,
+                                            @RequestPart(value="file",required=false) MultipartFile file) throws IOException {
+        return work.create(course,actor.id(),input,file == null ? null : pdfBytes(file));
+    }
+
+    @GetMapping("/{scope:teacher|student|admin}/courses/{course}/assignments/{id}/attachment")
+    AssignmentService.Download workAttachment(@PathVariable String scope,@PathVariable long course,@PathVariable long id,
+                                              @AuthenticationPrincipal SessionIdentity actor) {
+        return work.attachment(course,id,actor.id(),scope);
     }
 
     @PostMapping(T + "/assignments/{id}/publish")
@@ -115,11 +139,21 @@ class AssessmentController {
     List<AssignmentService.Submission> submitWork(@PathVariable long course,@PathVariable long id,
                                                   @AuthenticationPrincipal SessionIdentity actor,
                                                   @RequestParam MultipartFile file) throws IOException {
+        return work.submit(course,id,actor.id(),pdfBytes(file));
+    }
+
+    @PostMapping(S + "/assignments/{id}/confirm-form")
+    List<AssignmentService.Submission> confirmForm(@PathVariable long course,@PathVariable long id,
+                                                   @AuthenticationPrincipal SessionIdentity actor) {
+        return work.submit(course,id,actor.id(),null);
+    }
+
+    private static byte[] pdfBytes(MultipartFile file) throws IOException {
         String name = file.getOriginalFilename();
-        if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a PDF file.");
+        if (file.getSize() > 2 * 1024 * 1024 || name == null || !name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a PDF file up to 2 MiB.");
         }
-        return work.submit(course,id,actor.id(),file.getBytes());
+        return file.getBytes();
     }
 
     @GetMapping(T + "/assignments/{id}/submissions")
@@ -170,11 +204,17 @@ class AssessmentController {
                     WHERE l.course_id=:course AND l.kind='LESSON' AND l.deleted_at IS NULL AND l.published_at IS NOT NULL
                 ), quiz_totals AS (
                     SELECT COUNT(*) AS quizzes,
-                        COUNT(CASE WHEN EXISTS (
+                        COUNT(CASE WHEN submitted THEN 1 END) AS quizzes_submitted
+                    FROM (
+                        SELECT EXISTS (
                             SELECT 1 FROM quiz_attempts a WHERE a.quiz_id=q.id AND a.student_id=:student
                               AND a.submitted_at IS NOT NULL
-                        ) THEN 1 END) AS quizzes_submitted
-                    FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL
+                        ) AS submitted FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL
+                        UNION ALL
+                        SELECT EXISTS (SELECT 1 FROM assignment_submissions s
+                            WHERE s.assignment_id=m.id AND s.student_id=:student)
+                        FROM assignments m WHERE m.course_id=:course AND m.published_at IS NOT NULL AND m.assessment_kind='QUIZ'
+                    ) quiz_status
                 ), attendance_totals AS (
                     SELECT COUNT(CASE WHEN a.status='PRESENT' THEN 1 END) AS present_count,
                         COUNT(CASE WHEN a.status='ABSENT' THEN 1 END) AS absent_count

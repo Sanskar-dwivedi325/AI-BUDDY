@@ -2,6 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
+test('expired administrator invitation directs the recipient to the newest email', async ({ page }) => {
+  await page.route('**/api/v1/auth/csrf', route => route.fulfill({ json: { token: 'fixture', headerName: 'X-CSRF-TOKEN' } }));
+  await page.route('**/api/v1/auth/activate-admin', route => route.fulfill({ status: 400,
+    json: { code: 'INVALID_LINK', detail: 'This link is invalid or expired.' } }));
+  await page.goto(`/activate-admin#token=${'a'.repeat(43)}`);
+  await page.getByLabel('Temporary password').fill(randomUUID());
+  const replacement = randomUUID();
+  await page.getByLabel('New password', { exact: true }).fill(replacement);
+  await page.getByLabel('Confirm password').fill(replacement);
+  await page.getByRole('button', { name: 'Activate administrator account' }).click();
+  await expect(page.getByRole('alert')).toContainText('use the newest link and temporary password');
+});
+
 async function registerStudent(page: Page, request: APIRequestContext) {
   const email = `browser-${randomUUID()}@example.invalid`;
   const password = randomUUID();

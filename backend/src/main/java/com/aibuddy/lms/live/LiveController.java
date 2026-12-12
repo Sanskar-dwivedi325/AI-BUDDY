@@ -29,6 +29,19 @@ class LiveController {
         return lectures.list(course, teacher.id(), true);
     }
 
+    @GetMapping("/teacher/live/lectures")
+    List<LiveLectures.TeachingSchedule> teachingSchedule(@AuthenticationPrincipal SessionIdentity teacher,
+                                                         @RequestParam(defaultValue="0") long course,
+                                                         @RequestParam(defaultValue="0") long before) {
+        return lectures.teachingSchedule(teacher.id(), course, before);
+    }
+
+    @GetMapping(TEACHER + "/{id}")
+    LiveLectures.Lecture teachingLecture(@PathVariable long course, @PathVariable long id,
+                                         @AuthenticationPrincipal SessionIdentity teacher) {
+        return lectures.teachingLecture(course, id, teacher.id());
+    }
+
     @PostMapping(TEACHER)
     LiveLectures.Lecture schedule(@PathVariable long course, @AuthenticationPrincipal SessionIdentity teacher,
                                   @Valid @RequestBody LiveLectures.Draft input) {

@@ -15,8 +15,8 @@ async function teacherSession(page: Page) {
 test('the teacher carousel rotates, swipes, and the course artwork opens its card', async ({ page }) => {
   await teacherSession(page);
   await page.clock.install();
-  await page.route('**/api/v1/teacher/dashboard', route => route.fulfill({ json: {
-    courses: 2, students: 0, recentCourses: courses.slice(0, 1), studentMetrics: null,
+  await page.route(url => url.pathname === '/api/v1/teacher/dashboard', route => route.fulfill({ json: {
+    courses: 2, students: 0, lecturesToday: 0, recentCourses: courses.slice(0, 1), studentMetrics: null,
   } }));
   await page.route(/\/api\/v1\/teacher\/courses(?:\?.*)?$/, route => route.fulfill({ json: courses }));
   await page.route('**/api/v1/teacher/courses/8', route => route.fulfill({ json: courses[0] }));
@@ -69,35 +69,91 @@ test('attendance cards open the lecture, and manual marks go to the existing rev
   await expect(page.getByRole('button', { name: 'Publish attendance' })).toBeVisible();
 });
 
-test('the student Continue learning banner rotates each second and supports manual navigation', async ({ page }) => {
+test('the student Continue learning banner rotates every two seconds and supports manual navigation', async ({ page }) => {
   await page.clock.install();
   await page.route('**/api/v1/student/session', route => route.fulfill({ json: { ...teacher, role: 'STUDENT' } }));
   await page.route('**/api/v1/student/dashboard', route => route.fulfill({ json: {
     courses: courses.length, recentCourses: courses, studentMetrics: null,
   } }));
   await page.route('**/api/v1/student/courses?before=0', route => route.fulfill({ json: courses }));
+  await page.route('**/api/v1/student/courses/*/progress', route => route.fulfill({ json: {
+    lessons: 1, completed: 0, quizzes: 0, quizzesSubmitted: 0, present: 0, absent: 0,
+  } }));
   await page.goto('/student');
   const banner = page.getByRole('region', { name: 'Continue learning carousel' });
+  await expect(page.getByRole('meter', { name: 'Lesson progress' })).toBeVisible();
   await expect(banner.getByRole('heading')).toHaveText('Computer Networks');
-  await page.clock.runFor(1050);
+  await page.clock.runFor(2050);
   await expect(banner.getByRole('heading')).toHaveText('Database');
   await banner.getByRole('button', { name: 'Previous course' }).click();
   await expect(banner.getByRole('link', { name: 'Open course' })).toHaveAttribute('href', '/student/courses/8');
 });
 
-test('lesson creation offers video upload immediately and lecture scheduling requires a link', async ({ page }) => {
+test('lesson creation offers video upload immediately and lecture scheduling requires a link', async ({ page }, info) => {
   await teacherSession(page);
-  await page.route('**/api/v1/teacher/courses/8/live', route => route.fulfill({ json: [{
-    id: 4, title: 'Network lecture', beginsAt: '2026-12-12T08:00:00Z', durationMinutes: 60, status: 'SCHEDULED',
-  }] }));
+  const lecture = { id: 4, courseId: 8, courseTitle: courses[0].title, title: 'Network lecture',
+    beginsAt: '2026-12-12T08:00:00Z', durationMinutes: 60, status: 'SCHEDULED' };
+  await page.route(url => url.pathname === '/api/v1/teacher/live/lectures', route => route.fulfill({ json: [lecture,
+    ...[5, 6, 7].map(id => ({ ...lecture, id, title: `Network lecture ${id}` }))] }));
+  await page.route('**/api/v1/teacher/courses/8/live/4', route => route.fulfill({ json: lecture }));
+  await page.route(url => url.pathname === '/api/v1/teacher/courses', route => route.fulfill({ json: courses }));
   await page.route('**/api/v1/teacher/courses/8/live/4/recordings', route => route.fulfill({ json: [] }));
   await page.goto('/teacher/courses/8/lessons/new');
   await expect(page.getByLabel(/Video file/)).toBeVisible();
-  await page.goto('/teacher/courses/8/live');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/teacher/live');
+  await expect(page.getByRole('option', { name: 'Computer Networks · CN' })).toBeAttached();
   await expect(page.getByLabel('Meeting link')).toHaveAttribute('required', '');
   await expect(page.getByRole('checkbox')).toHaveCount(0);
+  const schedule = page.getByRole('list', { name: 'Scroll through your scheduled lectures' });
+  await expect(schedule).toContainText('Computer Networks');
+  expect(await schedule.evaluate(list => Math.round(list.clientHeight / list.firstElementChild!.getBoundingClientRect().height))).toBe(3);
+  const scheduleBox = await schedule.boundingBox();
+  const formBox = await page.getByLabel('Title', { exact: true }).boundingBox();
+  expect(scheduleBox!.x).toBeGreaterThan(formBox!.x);
+  await page.screenshot({ path: info.outputPath('schedule-1440x900.png') });
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.screenshot({ path: info.outputPath('schedule-1600x1000.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await schedule.focus();
+  await schedule.press('End');
+  await expect.poll(() => schedule.evaluate(list => list.scrollTop)).toBeGreaterThan(0);
+  await schedule.getByRole('link', { name: /^Network lecture Computer Networks/ }).click();
+  await expect(page).toHaveURL(/\/teacher\/courses\/8\/live\/4$/);
   await page.getByText('Upload or manage lecture video').click();
   await expect(page.getByRole('button', { name: 'Upload lecture video' })).toBeVisible();
+});
+
+test('course hub opens the lecture video folder directly and exposes attendance and assessments', async ({ page }) => {
+  await teacherSession(page);
+  await page.route('**/api/v1/teacher/courses/8', route => route.fulfill({ json: courses[0] }));
+  await page.route(url => url.pathname === '/api/v1/teacher/courses/8/lessons', route => route.fulfill({ json: [] }));
+  await page.route(url => url.pathname === '/api/v1/teacher/courses/8/lecture-videos', route => route.fulfill({ json: [
+    { id: 15, title: 'Network lecture replay', status: 'PUBLISHED' },
+  ] }));
+  await page.goto('/teacher/courses/8');
+  const tasks = page.getByRole('navigation', { name: 'Course tasks' });
+  await expect(tasks.getByRole('link', { name: 'Attendance' })).toHaveAttribute('href', '/teacher/courses/8/live?view=attendance');
+  await expect(tasks.getByRole('link', { name: 'Quizzes' })).toHaveAttribute('href', '/teacher/courses/8/assessments#quizzes');
+  await tasks.getByRole('link', { name: 'Live lectures', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Network lecture replay/ })).toHaveAttribute('href', '/teacher/courses/8/lessons/15');
+});
+
+test('teacher can set quiz points and switch a manual quiz to Google Forms', async ({ page }) => {
+  await teacherSession(page);
+  const base = '/teacher/courses/8';
+  await page.route(`**/api/v1${base}/assignments`, route => route.fulfill({ json: [] }));
+  await page.route(`**/api/v1${base}/quizzes`, route => route.fulfill({ json: [] }));
+  await page.goto(`${base}/assessments#quizzes`);
+  await page.getByText('Upload quiz or use Google Forms', { exact: true }).click();
+  const quiz = page.locator('#quizzes');
+  await quiz.getByRole('combobox', { name: 'Submission method' }).selectOption('forms');
+  await expect(quiz.getByLabel('Google Forms responder link')).toBeVisible();
+  await expect(quiz.getByLabel('Maximum marks')).toBeVisible();
+  await page.getByRole('link', { name: 'Write quiz' }).click();
+  await page.getByLabel('Points', { exact: true }).fill('5');
+  await expect(page.getByLabel('Points', { exact: true })).toHaveValue('5');
 });
 
 test('the new login shows the displaced device and a revoked workspace returns to sign-in', async ({ page }) => {
@@ -106,8 +162,8 @@ test('the new login shows the displaced device and a revoked workspace returns t
   await page.route('**/api/v1/auth/login', route => route.fulfill({ json: {
     ...teacher, displacedDevice: 'Chrome on Android',
   } }));
-  await page.route('**/api/v1/teacher/dashboard', route => route.fulfill({ json: {
-    courses: 0, students: 0, recentCourses: [], studentMetrics: null,
+  await page.route(url => url.pathname === '/api/v1/teacher/dashboard', route => route.fulfill({ json: {
+    courses: 0, students: 0, lecturesToday: 0, recentCourses: [], studentMetrics: null,
   } }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Popular courses' })).toBeVisible();

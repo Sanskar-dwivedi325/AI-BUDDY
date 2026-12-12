@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
@@ -231,14 +232,19 @@ public class CourseService {
     }
 
     List<Enrollment> enrollmentList(Long studentId) {
+        return enrollmentList(studentId, null);
+    }
+
+    List<Enrollment> enrollmentList(Long studentId, Long course) {
         return db.sql("""
                 SELECT e.course_id,c.title,e.student_id,u.full_name,e.enrolled_at,
                     CASE WHEN e.revoked_at IS NOT NULL THEN 'REVOKED' WHEN c.status = 'ARCHIVED' THEN 'ARCHIVED'
                          WHEN u.status <> 'ACTIVE' THEN 'ACCOUNT_DISABLED' ELSE 'ACTIVE' END AS state
                 FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN users u ON u.id = e.student_id
-                WHERE (:student IS NULL OR e.student_id = :student)
+                WHERE (:student IS NULL OR e.student_id = :student) AND (:course IS NULL OR e.course_id = :course)
                 ORDER BY e.enrolled_at DESC, e.course_id DESC, e.student_id DESC LIMIT 50
-                """).param("student", studentId, Types.BIGINT).query((row, index) -> new Enrollment(
+                """).param("student", studentId, Types.BIGINT).param("course", course, Types.BIGINT)
+                .query((row, index) -> new Enrollment(
                         row.getLong("course_id"), row.getString("title"), row.getLong("student_id"),
                         row.getString("full_name"), row.getTimestamp("enrolled_at").toInstant(),
                         row.getString("state"))).list();
@@ -262,13 +268,13 @@ public class CourseService {
     }
 
     @Transactional(readOnly = true)
-    public Dashboard dashboard(Scope scope, long actor) {
+    public Dashboard dashboard(Scope scope, long actor, ZoneId zone) {
         var sample = list(scope, actor, 0, "", 3);
         return switch (scope) {
             case STUDENT -> new Dashboard(count("""
                     SELECT COUNT(*) FROM enrollments e JOIN courses c ON c.id=e.course_id
                     WHERE e.student_id=? AND e.revoked_at IS NULL AND c.status='PUBLISHED'
-                    """, actor), null, null, sample, List.of(), List.of(), nextStudentLecture(actor), studentMetrics(actor));
+                    """, actor), null, null, sample, List.of(), List.of(), upcomingStudentLectures(actor), studentMetrics(actor), null);
             case TEACHER -> new Dashboard(count("""
                     SELECT COUNT(*) FROM teacher_courses t JOIN courses c ON c.id=t.course_id
                     WHERE t.teacher_id=? AND t.revoked_at IS NULL AND c.status<>'ARCHIVED'
@@ -278,7 +284,7 @@ public class CourseService {
                     JOIN enrollments e ON e.course_id=c.id AND e.revoked_at IS NULL
                     JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
                     WHERE t.teacher_id=? AND t.revoked_at IS NULL
-                    """, actor), null, sample, List.of(), List.of(), null, null);
+                    """, actor), null, sample, List.of(), List.of(), List.of(), null, teacherLecturesToday(actor, zone));
             case ADMIN -> new Dashboard(count("SELECT COUNT(*) FROM courses WHERE status <> 'ARCHIVED'"),
                     count("SELECT COUNT(*) FROM users WHERE role='STUDENT' AND status='ACTIVE'"),
                     count("SELECT COUNT(*) FROM users WHERE role='TEACHER' AND status='ACTIVE'"),
@@ -292,9 +298,23 @@ public class CourseService {
                             SELECT a.action, c.title, a.occurred_at FROM course_activity a
                             JOIN courses c ON c.id=a.course_id ORDER BY a.id DESC LIMIT 4
                             """).query((row, index) -> new Activity(row.getString("action"), row.getString("title"),
-                            row.getTimestamp("occurred_at").toInstant())).list(), null, null);
+                            row.getTimestamp("occurred_at").toInstant())).list(), List.of(), null, null);
             case PUBLIC -> throw new IllegalArgumentException("No public dashboard.");
         };
+    }
+
+    private long teacherLecturesToday(long teacher, ZoneId zone) {
+        var today = LocalDate.now(zone);
+        return db.sql("""
+                SELECT COUNT(*) FROM live_lectures l
+                JOIN courses c ON c.id=l.course_id AND c.status<>'ARCHIVED'
+                WHERE l.teacher_id=:actor AND l.status<>'CANCELLED' AND l.begins_at>=:start AND l.begins_at<:end
+                  AND
+                """ + ASSIGNED)
+                .param("actor", teacher)
+                .param("start", Timestamp.from(today.atStartOfDay(zone).toInstant()))
+                .param("end", Timestamp.from(today.plusDays(1).atStartOfDay(zone).toInstant()))
+                .query(Long.class).single();
     }
 
     private StudentMetrics studentMetrics(long student) {
@@ -339,19 +359,19 @@ public class CourseService {
         return monday.datesUntil(nextMonday).map(day -> new DailyActivity(day, counts.getOrDefault(day, 0L))).toList();
     }
 
-    private UpcomingLecture nextStudentLecture(long student) {
+    private List<UpcomingLecture> upcomingStudentLectures(long student) {
         return db.sql("""
-                SELECT l.course_id,c.title AS course_title,l.title,l.begins_at,l.duration_minutes
+                SELECT l.id,l.course_id,c.title AS course_title,l.title,l.begins_at,l.duration_minutes
                 FROM enrollments e
                 JOIN courses c ON c.id=e.course_id AND c.status='PUBLISHED'
                 JOIN live_lectures l ON l.course_id=c.id
                 WHERE e.student_id=? AND e.revoked_at IS NULL
                   AND l.status IN ('SCHEDULED','ACTIVE')
-                  AND TIMESTAMPADD(MINUTE,l.duration_minutes,l.begins_at)>CURRENT_TIMESTAMP(6)
-                ORDER BY l.begins_at,l.id LIMIT 1
-                """).param(student).query((row,index)->new UpcomingLecture(row.getLong("course_id"),
+                  AND l.begins_at>CURRENT_TIMESTAMP(6)
+                ORDER BY l.begins_at,l.id
+                """).param(student).query((row,index)->new UpcomingLecture(row.getLong("id"), row.getLong("course_id"),
                 row.getString("course_title"),row.getString("title"),row.getTimestamp("begins_at").toInstant(),
-                row.getInt("duration_minutes"))).optional().orElse(null);
+                row.getInt("duration_minutes"))).list();
     }
 
     private static Person person(ResultSet row, int index) throws SQLException {

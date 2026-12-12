@@ -50,15 +50,6 @@ export function WorkspaceShell({ profile, path, children }: {
                 title="Available in a later phase"><span aria-hidden="true">{icon}</span>{label}</span>;
         })}
       </nav>
-      <div className="workspace-sidebar-end">
-        <a className="workspace-profile-link" href="/account/profile"
-          aria-current={path === '/account/profile' ? 'page' : undefined}>
-          <ProfileAvatar profile={profile} />
-          <span><strong>{profile.name}</strong><small>{profile.role.toLowerCase()} · My profile</small></span>
-        </a>
-        <a className="workspace-nav-item" href="/account/security"
-          aria-current={path === '/account/security' ? 'page' : undefined}><span aria-hidden="true">⚙</span>Settings</a>
-      </div>
     </aside>
     <div className="workspace-body">
       <header className="workspace-topbar">
@@ -76,7 +67,7 @@ export function WorkspaceShell({ profile, path, children }: {
             <ProfileAvatar profile={profile} />
             <span className="workspace-account-name">{profile.name}</span>
           </summary>
-          <AccountMenu />
+          <AccountMenu path={path} />
         </details>
       </header>
       <main id="workspace-main" className={path === home ? 'workspace-main' : 'workspace-main workspace-inner-page'}
@@ -94,7 +85,7 @@ function ProfileAvatar({ profile }: { profile: Profile }) {
     : <span className="avatar" aria-hidden="true">{initials(profile.name)}</span>;
 }
 
-function AccountMenu() {
+function AccountMenu({ path }: { path: string }) {
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
   async function signOut() {
@@ -109,8 +100,8 @@ function AccountMenu() {
     }
   }
   return <div className="workspace-menu-items">
-    <a href="/account/profile">My profile</a>
-    <a href="/account/security">Account security</a>
+    <a href="/account/profile" aria-current={path === '/account/profile' ? 'page' : undefined}>My profile</a>
+    <a href="/account/security" aria-current={path === '/account/security' ? 'page' : undefined}>Account security</a>
     <button type="button" disabled={pending} onClick={() => void signOut()}>Sign out</button>
     {notice && <p role="alert">{notice}</p>}
   </div>;
