@@ -11,18 +11,25 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
+import com.aibuddy.lms.media.JpegImages;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -98,8 +105,9 @@ class CourseController {
 
     @GetMapping("/admin/courses")
     List<Course> adminCourses(@RequestParam(defaultValue = "0") @Min(0) long before,
-                              @RequestParam(defaultValue = "") @Size(max = 160) String q) {
-        return courses.list(Scope.ADMIN, null, before, q);
+                              @RequestParam(defaultValue = "") @Size(max = 160) String q,
+                              @RequestParam(defaultValue = "false") boolean archived) {
+        return courses.adminList(before, q, archived);
     }
 
     @GetMapping("/admin/courses/{id}")
@@ -107,22 +115,75 @@ class CourseController {
         return courses.detail(Scope.ADMIN, null, id);
     }
 
-    @PostMapping("/admin/courses")
+    @PostMapping(path="/admin/courses", consumes=MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     Course create(@AuthenticationPrincipal SessionIdentity admin, @Valid @RequestBody Input input) {
-        return courses.create(admin.id(), input);
+        return courses.create(admin.id(), input, null);
     }
 
-    @PutMapping("/admin/courses/{id}")
+    @PutMapping(path="/admin/courses/{id}", consumes=MediaType.APPLICATION_JSON_VALUE)
     Course edit(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id,
                 @Valid @RequestBody Edit edit) {
-        return courses.edit(admin.id(), id, edit.version(), edit.course());
+        return courses.edit(admin.id(), id, edit.version(), edit.course(), null, false);
+    }
+
+    @PostMapping(path="/admin/courses", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    Course createWithThumbnail(@AuthenticationPrincipal SessionIdentity admin,
+                               @RequestPart("course") @Valid Input input, @RequestPart("thumbnail") MultipartFile image) {
+        return courses.create(admin.id(),input,thumbnail(image));
+    }
+
+    @PutMapping(path="/admin/courses/{id}", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    Course editWithThumbnail(@AuthenticationPrincipal SessionIdentity admin,@PathVariable long id,
+                             @RequestPart("edit") @Valid Edit edit,
+                             @RequestPart(value="thumbnail",required=false) MultipartFile image,
+                             @RequestParam(defaultValue="false") boolean removeThumbnail) {
+        if (image != null && removeThumbnail) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a replacement or remove the thumbnail.");
+        }
+        return courses.edit(admin.id(),id,edit.version(),edit.course(),image==null ? null : thumbnail(image),removeThumbnail);
+    }
+
+    @GetMapping(path="/courses/{id}/thumbnail", produces=MediaType.IMAGE_JPEG_VALUE)
+    ResponseEntity<byte[]> publicThumbnail(@PathVariable long id) {
+        return thumbnailResponse(courses.thumbnail(Scope.PUBLIC,null,id));
+    }
+
+    @GetMapping(path="/{role:admin|teacher|student}/courses/{id}/thumbnail", produces=MediaType.IMAGE_JPEG_VALUE)
+    ResponseEntity<byte[]> workspaceThumbnail(@PathVariable String role,@PathVariable long id,
+                                               @AuthenticationPrincipal SessionIdentity actor) {
+        return thumbnailResponse(courses.thumbnail(Scope.valueOf(role.toUpperCase(java.util.Locale.ROOT)),actor.id(),id));
+    }
+
+    private static ResponseEntity<byte[]> thumbnailResponse(byte[] bytes) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG).body(bytes);
+    }
+
+    private static byte[] thumbnail(MultipartFile image) {
+        try {
+            return JpegImages.resize(image,960);
+        } catch (IllegalArgumentException invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,invalid.getMessage());
+        }
     }
 
     @PostMapping("/admin/courses/{id}/archive")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void archive(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id) {
         courses.archive(admin.id(), id);
+    }
+
+    @PostMapping("/admin/courses/{id}/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void restore(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id) {
+        courses.restore(admin.id(), id);
+    }
+
+    @DeleteMapping("/admin/courses/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id) {
+        courses.delete(admin.id(), id);
     }
 
     @GetMapping("/admin/courses/{id}/teachers")
@@ -139,8 +200,9 @@ class CourseController {
 
     @GetMapping("/admin/students")
     List<Person> students(@RequestParam(defaultValue = "0") @Min(0) long after,
-                          @RequestParam(defaultValue = "") @Size(max = 160) String q) {
-        return courses.students(after, q);
+                          @RequestParam(defaultValue = "") @Size(max = 160) String q,
+                          @RequestParam(defaultValue = "") String status) {
+        return courses.students(after, q, status);
     }
 
     @GetMapping("/admin/students/{id}")
@@ -151,6 +213,11 @@ class CourseController {
     @GetMapping("/admin/teachers/{id}")
     Person teacherDetails(@PathVariable long id) {
         return courses.person(id, "TEACHER");
+    }
+
+    @GetMapping("/admin/teachers/{id}/courses")
+    List<Assignment> teacherCourses(@PathVariable long id, @RequestParam(defaultValue="0") @Min(0) long after) {
+        return courses.teacherAssignments(id, after);
     }
 
     @GetMapping("/admin/enrollments")

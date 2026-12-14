@@ -84,7 +84,7 @@ public class IdentitySecurity {
                             .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                             .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/liveness",
                                     "/actuator/health/readiness", AUTH + "csrf").permitAll()
-                            .requestMatchers(HttpMethod.GET, "/api/v1/courses", "/api/v1/courses/*").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/v1/courses", "/api/v1/courses/*", "/api/v1/courses/*/thumbnail").permitAll()
                             .requestMatchers(HttpMethod.GET, "/api/v1/certificates/verify").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/zoom").permitAll()
                             .requestMatchers(HttpMethod.POST, AUTH + "register", AUTH + "verify-email",

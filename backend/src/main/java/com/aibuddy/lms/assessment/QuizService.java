@@ -64,25 +64,25 @@ public class QuizService {
     }
 
     List<Summary> list(long course, long actor, boolean teach) {
-        if (teach) access.teacher(course, actor);
+        if (teach) access.staff(course, actor, false);
         else access.student(course, actor);
         return list(course, teach);
     }
 
     List<Summary> list(long course, boolean teach) {
-        return db.sql("SELECT * FROM quizzes WHERE course_id=? AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
+        return db.sql("SELECT * FROM quizzes WHERE course_id=? AND deleted_at IS NULL AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
                 .params(course, teach).query(QuizService::summary).list();
     }
 
     Editor editor(long course, long quiz, long teacher) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, false);
         var item = quiz(course, quiz, false);
         return new Editor(item.quiz(), item.questions());
     }
 
     @Transactional
     public Summary create(long course, long teacher, Draft input) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, true);
         validate(input);
         var key = new GeneratedKeyHolder();
         db.sql("""
@@ -96,11 +96,11 @@ public class QuizService {
 
     @Transactional
     public Summary edit(long course, long id, long teacher, long version, Draft input) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, true);
         validate(input);
         if (db.sql("""
                 UPDATE quizzes SET title=?,duration_minutes=?,max_attempts=?,opens_at=?,closes_at=?,questions=?,max_points=?,version=version+1
-                WHERE id=? AND course_id=? AND version=? AND published_at IS NULL
+                WHERE id=? AND course_id=? AND version=? AND published_at IS NULL AND deleted_at IS NULL
                 """).params(input.title().strip(),input.durationMinutes(),input.maxAttempts(),Timestamp.from(input.opensAt()),
                 Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),total(input.questions()),id,course,version).update() != 1) {
             throw conflict("This quiz changed or was published. Reload the draft.");
@@ -110,7 +110,7 @@ public class QuizService {
 
     @Transactional
     public Summary publish(long course, long id, long teacher) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, true);
         Stored row = quiz(course,id,true);
         if (!row.quiz().published()) {
             if (!row.quiz().closesAt().isAfter(Instant.now())) throw conflict("This quiz has already closed.");
@@ -118,6 +118,20 @@ public class QuizService {
             notifications.students(course, "QUIZ_PUBLISHED", "New quiz", row.quiz().title(), "/assessments#quizzes");
         }
         return quiz(course,id,false).quiz();
+    }
+
+    @Transactional
+    public void rename(long course,long id,long actor,String title) {
+        access.staff(course,actor,true);
+        quiz(course,id,true);
+        db.sql("UPDATE quizzes SET title=?,version=version+1 WHERE id=?").params(title.strip(),id).update();
+    }
+
+    @Transactional
+    public void remove(long course,long id,long actor) {
+        access.staff(course,actor,true);
+        quiz(course,id,true);
+        db.sql("UPDATE quizzes SET deleted_at=CURRENT_TIMESTAMP(6),version=version+1 WHERE id=?").param(id).update();
     }
 
     @Transactional
@@ -151,7 +165,7 @@ public class QuizService {
         access.student(course, student);
         Record current = db.sql("""
                 SELECT a.* FROM quiz_attempts a JOIN quizzes q ON q.id=a.quiz_id
-                WHERE a.id=? AND a.student_id=? AND q.course_id=? FOR UPDATE
+                WHERE a.id=? AND a.student_id=? AND q.course_id=? AND q.deleted_at IS NULL FOR UPDATE
                 """).params(id,student,course).query(QuizService::row).optional().orElseThrow(QuizService::missing);
         Stored chosen = quiz(course,current.quiz(),false);
         if (current.submittedAt() == null) {
@@ -174,8 +188,9 @@ public class QuizService {
     void finishExpired() {
         tx.executeWithoutResult(status -> {
             var records = db.sql("""
-                    SELECT * FROM quiz_attempts WHERE submitted_at IS NULL AND deadline<=CURRENT_TIMESTAMP(6)
-                    ORDER BY deadline LIMIT 30 FOR UPDATE SKIP LOCKED
+                    SELECT a.* FROM quiz_attempts a JOIN quizzes q ON q.id=a.quiz_id AND q.deleted_at IS NULL
+                    WHERE a.submitted_at IS NULL AND a.deadline<=CURRENT_TIMESTAMP(6)
+                    ORDER BY a.deadline LIMIT 30 FOR UPDATE SKIP LOCKED
                     """).query(QuizService::row).list();
             for (var row : records) {
                 long course = db.sql("SELECT course_id FROM quizzes WHERE id=?").param(row.quiz()).query(Long.class).single();
@@ -215,7 +230,7 @@ public class QuizService {
     }
 
     private Stored quiz(long course, long id, boolean lock) {
-        return db.sql("SELECT * FROM quizzes WHERE id=? AND course_id=?" + (lock ? " FOR UPDATE" : ""))
+        return db.sql("SELECT * FROM quizzes WHERE id=? AND course_id=? AND deleted_at IS NULL" + (lock ? " FOR UPDATE" : ""))
                 .params(id,course).query((row,index) -> new Stored(summary(row,index), List.of(
                         json.readValue(row.getString("questions"), Question[].class))))
                 .optional().orElseThrow(QuizService::missing);

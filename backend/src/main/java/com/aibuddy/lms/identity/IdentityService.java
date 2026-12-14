@@ -212,13 +212,52 @@ class IdentityService {
 
     @Transactional
     public void deactivate(long adminId, long subjectId) {
-        Account account = store.lockById(subjectId).filter(user -> user.role() != Role.ADMIN)
-                .orElseThrow(() -> new IdentityProblem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND",
-                        "No manageable account found."));
+        requireActiveAdmin(adminId);
+        Account account = managedAccount(subjectId);
         if (account.status() != Status.DISABLED) {
             store.disable(subjectId);
             store.audit(adminId, subjectId, "ACCOUNT_DEACTIVATED");
         }
+    }
+
+    @Transactional
+    public void enable(long admin, long subject) {
+        requireActiveAdmin(admin);
+        var account = managedAccount(subject);
+        if (account.status() != Status.DISABLED) return;
+        if (store.enable(subject) == Status.PENDING) {
+            issue(account, account.role() == Role.TEACHER ? Purpose.INVITE : Purpose.VERIFY);
+        }
+        store.audit(admin, subject, "ACCOUNT_ENABLED");
+    }
+
+    @Transactional
+    public void deleteAccount(long admin, long subject) {
+        requireActiveAdmin(admin);
+        managedAccount(subject);
+        store.deleteAccount(subject);
+        store.audit(admin, subject, "ACCOUNT_DELETED");
+    }
+
+    @Transactional
+    public void editManagedProfile(long admin, long subject, String name, String phone, String email) {
+        requireActiveAdmin(admin);
+        managedAccount(subject);
+        store.editManagedProfile(subject, name.strip(), optional(phone), optional(email));
+        store.audit(admin, subject, "ACCOUNT_PROFILE_EDITED");
+    }
+
+    private static String optional(String field) {
+        return field == null || field.isBlank() ? null : field.strip();
+    }
+
+    private Account managedAccount(long subject) {
+        return store.lockById(subject).filter(user -> user.role() != Role.ADMIN)
+                .orElseThrow(IdentityService::missingManagedAccount);
+    }
+
+    static IdentityProblem missingManagedAccount() {
+        return new IdentityProblem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", "No manageable account found.");
     }
 
     @Transactional

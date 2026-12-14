@@ -2,6 +2,7 @@ const links = [
   { href: '/privacy', label: 'Privacy Policy' },
   { href: '/about', label: 'About Us' },
   { href: '/contact', label: 'Contact Us' },
+  { href: '/terms', label: 'Terms and Conditions' },
 ];
 
 export function SiteFooter({ path }: { path: string }) {

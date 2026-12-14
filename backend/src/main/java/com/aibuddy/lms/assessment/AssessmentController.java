@@ -8,6 +8,7 @@ import java.util.Map;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -49,30 +50,45 @@ class AssessmentController {
     }
 
     @GetMapping(A + "/quizzes")
-    List<QuizService.Summary> adminQuizzes(@PathVariable long course) {
-        return quizzes.list(course, false);
+    List<QuizService.Summary> adminQuizzes(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.list(course,actor.id(),true);
     }
 
-    @PostMapping(T + "/quizzes")
+    @PostMapping({T + "/quizzes", A + "/quizzes"})
     QuizService.Summary createQuiz(@PathVariable long course, @AuthenticationPrincipal SessionIdentity actor,
                                    @Valid @RequestBody QuizService.Draft input) {
         return quizzes.create(course,actor.id(),input);
     }
 
-    @GetMapping(T + "/quizzes/{id}")
+    @GetMapping({T + "/quizzes/{id}", A + "/quizzes/{id}"})
     QuizService.Editor editor(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
         return quizzes.editor(course,id,actor.id());
     }
 
-    @PutMapping(T + "/quizzes/{id}")
+    @PutMapping({T + "/quizzes/{id}", A + "/quizzes/{id}"})
     QuizService.Summary edit(@PathVariable long course,@PathVariable long id,
                              @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestBody Edit input) {
         return quizzes.edit(course,id,actor.id(),input.version(),input.quiz());
     }
 
-    @PostMapping(T + "/quizzes/{id}/publish")
+    @PostMapping({T + "/quizzes/{id}/publish", A + "/quizzes/{id}/publish"})
     QuizService.Summary publishQuiz(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
         return quizzes.publish(course,id,actor.id());
+    }
+
+    record QuizTitle(@jakarta.validation.constraints.NotBlank @Size(max=160) String title) {}
+
+    @PutMapping(A + "/quizzes/{id}/title")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void renameQuiz(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor,
+                    @Valid @RequestBody QuizTitle input) {
+        quizzes.rename(course,id,actor.id(),input.title());
+    }
+
+    @DeleteMapping(A + "/quizzes/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteQuiz(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        quizzes.remove(course,id,actor.id());
     }
 
     @PostMapping(S + "/quizzes/{id}/attempts")
@@ -107,17 +123,17 @@ class AssessmentController {
     }
 
     @GetMapping(A + "/assignments")
-    List<AssignmentService.Assignment> adminWork(@PathVariable long course) {
-        return work.list(course,false);
+    List<AssignmentService.Assignment> adminWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor) {
+        return work.list(course,actor.id(),true);
     }
 
-    @PostMapping(value=T + "/assignments", consumes="application/json")
+    @PostMapping(value={T + "/assignments", A + "/assignments"}, consumes="application/json")
     AssignmentService.Assignment createWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
                                             @Valid @RequestBody AssignmentService.Draft input) {
         return work.create(course,actor.id(),input,null);
     }
 
-    @PostMapping(value=T + "/assignments", consumes="multipart/form-data")
+    @PostMapping(value={T + "/assignments", A + "/assignments"}, consumes="multipart/form-data")
     AssignmentService.Assignment uploadWork(@PathVariable long course,@AuthenticationPrincipal SessionIdentity actor,
                                             @Valid @RequestPart("draft") AssignmentService.Draft input,
                                             @RequestPart(value="file",required=false) MultipartFile file) throws IOException {
@@ -130,9 +146,28 @@ class AssessmentController {
         return work.attachment(course,id,actor.id(),scope);
     }
 
-    @PostMapping(T + "/assignments/{id}/publish")
+    @PostMapping({T + "/assignments/{id}/publish", A + "/assignments/{id}/publish"})
     AssignmentService.Assignment publishWork(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
         return work.publish(course,id,actor.id());
+    }
+
+    @PutMapping(path=A + "/assignments/{id}", consumes="application/json")
+    AssignmentService.Assignment editWork(@PathVariable long course,@PathVariable long id,
+            @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestBody AssignmentService.Draft input) {
+        return work.edit(course,id,actor.id(),input,null);
+    }
+
+    @PutMapping(path=A + "/assignments/{id}", consumes="multipart/form-data")
+    AssignmentService.Assignment replaceWork(@PathVariable long course,@PathVariable long id,
+            @AuthenticationPrincipal SessionIdentity actor,@Valid @RequestPart("draft") AssignmentService.Draft input,
+            @RequestPart("file") MultipartFile file) throws IOException {
+        return work.edit(course,id,actor.id(),input,pdfBytes(file));
+    }
+
+    @DeleteMapping(A + "/assignments/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteWork(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
+        work.remove(course,id,actor.id());
     }
 
     @PostMapping(value=S + "/assignments/{id}/submissions",consumes="multipart/form-data")
@@ -209,11 +244,11 @@ class AssessmentController {
                         SELECT EXISTS (
                             SELECT 1 FROM quiz_attempts a WHERE a.quiz_id=q.id AND a.student_id=:student
                               AND a.submitted_at IS NOT NULL
-                        ) AS submitted FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL
+                        ) AS submitted FROM quizzes q WHERE q.course_id=:course AND q.published_at IS NOT NULL AND q.deleted_at IS NULL
                         UNION ALL
                         SELECT EXISTS (SELECT 1 FROM assignment_submissions s
                             WHERE s.assignment_id=m.id AND s.student_id=:student)
-                        FROM assignments m WHERE m.course_id=:course AND m.published_at IS NOT NULL AND m.assessment_kind='QUIZ'
+                        FROM assignments m WHERE m.course_id=:course AND m.published_at IS NOT NULL AND m.deleted_at IS NULL AND m.assessment_kind='QUIZ'
                     ) quiz_status
                 ), attendance_totals AS (
                     SELECT COUNT(CASE WHEN a.status='PRESENT' THEN 1 END) AS present_count,

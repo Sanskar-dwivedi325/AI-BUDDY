@@ -22,6 +22,17 @@ public class CourseAccess {
                 """, course, actor);
     }
 
+    public void staff(long course, long actor, boolean writable) {
+        check("""
+                SELECT 1 FROM courses c JOIN users u ON u.id=? AND u.status='ACTIVE'
+                WHERE c.id=? AND c.deleted_at IS NULL AND (
+                    (u.role='ADMIN' AND (NOT ? OR c.status<>'ARCHIVED'))
+                    OR (u.role='TEACHER' AND c.status<>'ARCHIVED' AND EXISTS (
+                        SELECT 1 FROM teacher_courses t WHERE t.course_id=c.id AND t.teacher_id=u.id
+                          AND t.revoked_at IS NULL)))
+                """ + (writable ? " FOR UPDATE" : ""), actor, course, writable);
+    }
+
     public void student(long course, long actor) {
         check("""
                 SELECT 1 FROM enrollments e JOIN courses c ON c.id=e.course_id
@@ -30,8 +41,8 @@ public class CourseAccess {
                 """, course, actor);
     }
 
-    private void check(String query, long course, long actor) {
-        if (db.sql(query).params(course, actor).query(Integer.class).optional().isEmpty()) {
+    private void check(String query, Object... parameters) {
+        if (db.sql(query).params(parameters).query(Integer.class).optional().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not available for this account.");
         }
     }

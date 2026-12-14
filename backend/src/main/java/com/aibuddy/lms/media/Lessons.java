@@ -77,7 +77,7 @@ public class Lessons {
 
     @Transactional
     public Lesson create(long course, long actor, Input input) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         var key = new GeneratedKeyHolder();
         db.sql("INSERT INTO lessons (course_id,title,description) VALUES (?,?,?)")
                 .params(course, input.title().strip(), input.description().strip()).update(key, "id");
@@ -86,7 +86,7 @@ public class Lessons {
 
     @Transactional
     public long createRecording(long course, long lecture, long actor, String title) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         if (!db.sql("SELECT EXISTS(SELECT 1 FROM live_lectures WHERE id=? AND course_id=?)")
                 .params(lecture, course).query(Boolean.class).single()) throw missing();
         var key = new GeneratedKeyHolder();
@@ -110,15 +110,15 @@ public class Lessons {
                 """).params(lecture,course,teacher).query(Lessons::view).list();
     }
 
-    List<Lesson> courseRecordings(long course, long actor, String scope, long after) {
-        if (!scope.equals("admin")) require(course, actor, scope.equals("teacher"));
+    List<Lesson> courseRecordings(long course, long actor, String scope, long after, boolean manage) {
+        require(course, actor, !scope.equals("student"));
         return db.sql("""
                 SELECT l.*,m.status AS media_status,m.failure_code,0 AS seconds,NULL AS completed_at
                 FROM lessons l LEFT JOIN media_uploads m ON m.id=l.media_id
                 WHERE l.course_id=? AND l.id>? AND l.kind='RECORDING' AND l.deleted_at IS NULL
                   AND (? OR l.published_at IS NOT NULL)
                 ORDER BY l.id LIMIT 50
-                """).params(course,after,scope.equals("teacher")).query(Lessons::view).list();
+                """).params(course,after,scope.equals("teacher") || (scope.equals("admin") && manage)).query(Lessons::view).list();
     }
 
     @Transactional
@@ -136,7 +136,7 @@ public class Lessons {
 
     @Transactional
     public Lesson edit(long course, long id, long actor, Update input) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         int changed = db.sql("""
                 UPDATE lessons SET title=?,description=?,version=version+1
                 WHERE id=? AND course_id=? AND version=? AND deleted_at IS NULL
@@ -147,11 +147,12 @@ public class Lessons {
 
     @Transactional
     public void remove(long course, long id, long teacher) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, true);
         int removed = db.sql("""
                 UPDATE lessons SET deleted_at=CURRENT_TIMESTAMP(6),deleted_by=?,version=version+1
-                WHERE course_id=? AND id=? AND kind='LESSON' AND deleted_at IS NULL
-                """).params(teacher, course, id).update();
+                WHERE course_id=? AND id=? AND deleted_at IS NULL
+                    AND (kind='LESSON' OR EXISTS(SELECT 1 FROM users WHERE id=? AND role='ADMIN'))
+                """).params(teacher, course, id, teacher).update();
         if (removed != 1) throw missing();
         db.sql("""
                 UPDATE media_uploads SET status='FAILED',failure_code='LESSON_REMOVED',
@@ -162,7 +163,7 @@ public class Lessons {
 
     @Transactional
     public UploadGrant begin(long course, long id, long actor, Upload input) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         if (!VIDEO_TYPES.contains(input.contentType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an MP4 or MOV video.");
         }
@@ -187,7 +188,7 @@ public class Lessons {
 
     @Transactional
     public Lesson complete(long course, long id, long upload, long actor) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         Stored lesson = get(course, id, true);
         if (lesson.media() == null || lesson.media() != upload) throw missing();
         Incoming incoming = db.sql("""
@@ -208,7 +209,7 @@ public class Lessons {
 
     @Transactional
     public Lesson publish(long course, long id, long actor) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
         Stored lesson = get(course, id, true);
         if (lesson.published()) return detail(course, id, actor, true);
         if (lesson.media() == null || !db.sql("""
@@ -238,7 +239,8 @@ public class Lessons {
         return playback(course, id, teacher, false);
     }
 
-    Playback recordingPlaybackForAdmin(long course, long id) {
+    Playback recordingPlaybackForAdmin(long course, long id, long actor) {
+        require(course,actor,true);
         return playback(course, id, false, true);
     }
 
@@ -255,8 +257,7 @@ public class Lessons {
     @Transactional
     public Lesson progress(long course, long id, long actor, Position input) {
         detail(course, id, actor, false);
-        if (!db.sql("SELECT EXISTS(SELECT 1 FROM lessons WHERE id=? AND kind='LESSON')")
-                .param(id).query(Boolean.class).single()) throw missing();
+        get(course,id,true);
         db.sql("""
                 INSERT INTO lesson_progress (lesson_id,student_id,position_seconds,completed_at)
                 VALUES (?,?,?,IF(?,CURRENT_TIMESTAMP(6),NULL)) AS incoming
@@ -268,7 +269,7 @@ public class Lessons {
     }
 
     private void require(long course, long actor, boolean teacher) {
-        if (teacher) access.teacher(course, actor);
+        if (teacher) access.staff(course, actor, false);
         else access.student(course, actor);
     }
 

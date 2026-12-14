@@ -53,9 +53,39 @@ class LiveController {
         return lectures.list(course, student.id(), false);
     }
 
+    @PostMapping("/admin/courses/{course}/live")
+    LiveLectures.Lecture adminSchedule(@PathVariable long course,@AuthenticationPrincipal SessionIdentity admin,
+                                      @Valid @RequestBody LiveLectures.AdminDraft input) {
+        return lectures.adminSchedule(course,admin.id(),input);
+    }
+
+    @GetMapping("/admin/courses/{course}/live/{id}")
+    LiveLectures.ManagedLecture adminLecture(@PathVariable long course,@PathVariable long id,
+                                              @AuthenticationPrincipal SessionIdentity admin) {
+        return lectures.adminLecture(course,id,admin.id());
+    }
+
+    @PutMapping("/admin/courses/{course}/live/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void adminEdit(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity admin,
+                   @Valid @RequestBody LiveLectures.AdminDraft input) {
+        lectures.adminEdit(course,id,admin.id(),input);
+    }
+
+    @DeleteMapping("/admin/courses/{course}/live/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void adminRemove(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity admin) {
+        lectures.adminRemove(course,id,admin.id());
+    }
+
     @GetMapping("/admin/courses/{course}/live")
-    List<LiveLectures.Lecture> adminLectures(@PathVariable long course) {
-        return lectures.adminList(course);
+    List<LiveLectures.Lecture> adminLectures(@PathVariable long course,@AuthenticationPrincipal SessionIdentity admin) {
+        return lectures.adminList(course,admin.id());
+    }
+
+    @GetMapping("/admin/courses/{course}/live/hosts")
+    List<LiveLectures.HostChoice> activeHosts(@PathVariable long course,@AuthenticationPrincipal SessionIdentity admin) {
+        return lectures.activeHosts(course,admin.id());
     }
 
     @GetMapping("/{scope:student|teacher|admin}/attendance/lectures")

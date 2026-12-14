@@ -51,18 +51,19 @@ public class AssignmentService {
     }
 
     List<Assignment> list(long course, long actor, boolean teacher) {
-        scope(course,actor,teacher);
+        if (teacher) access.staff(course,actor,false);
+        else access.student(course,actor);
         return list(course, teacher);
     }
 
     List<Assignment> list(long course, boolean teacher) {
-        return db.sql("SELECT * FROM assignments WHERE course_id=? AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
+        return db.sql("SELECT * FROM assignments WHERE course_id=? AND deleted_at IS NULL AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
                 .params(course,teacher).query(AssignmentService::assignment).list();
     }
 
     @Transactional
     public Assignment create(long course, long teacher, Draft input, byte[] attachment) {
-        access.teacher(course,teacher);
+        access.staff(course,teacher,true);
         if (!input.dueAt().isAfter(Instant.now())) throw QuizService.conflict("Choose a future deadline.");
         String form = googleForm(input.formUrl());
         Kind kind = input.kind() == null ? Kind.ASSIGNMENT : input.kind();
@@ -78,7 +79,7 @@ public class AssignmentService {
 
     @Transactional
     public Assignment publish(long course, long id, long teacher) {
-        access.teacher(course,teacher);
+        access.staff(course,teacher,true);
         var item = get(course,id,true,true);
         if (!item.published()) {
             if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The deadline has passed.");
@@ -87,6 +88,37 @@ public class AssignmentService {
                     item.title(), assessmentLink(item));
         }
         return get(course,id,true,false);
+    }
+
+    @Transactional
+    public Assignment edit(long course,long id,long actor,Draft input,byte[] attachment) {
+        access.staff(course,actor,true);
+        var current=get(course,id,true,true);
+        String form=googleForm(input.formUrl());
+        boolean submitted=db.sql("SELECT EXISTS(SELECT 1 FROM assignment_submissions WHERE assignment_id=?)")
+                .param(id).query(Boolean.class).single();
+        if (submitted && (current.maxMarks()!=input.maxMarks()
+                || !java.util.Objects.equals(current.formUrl(),form))) {
+            throw QuizService.conflict("Marks and submission method cannot change after students submit.");
+        }
+        String key=attachment==null ? null : storePdf("assessment-materials/",attachment);
+        db.sql("""
+                UPDATE assignments SET title=:title,instructions=:instructions,due_at=:due,max_marks=:marks,
+                    allow_resubmission=:resubmit,form_url=:form,attachment_key=COALESCE(:attachment,attachment_key)
+                WHERE id=:id
+                """).param("title",input.title().strip()).param("instructions",input.instructions().strip())
+                .param("due",Timestamp.from(input.dueAt())).param("marks",input.maxMarks())
+                .param("resubmit",Boolean.TRUE.equals(input.allowResubmission()))
+                .param("form",form,java.sql.Types.VARCHAR).param("attachment",key,java.sql.Types.VARCHAR)
+                .param("id",id).update();
+        return get(course,id,true,false);
+    }
+
+    @Transactional
+    public void remove(long course,long id,long actor) {
+        access.staff(course,actor,true);
+        get(course,id,true,true);
+        db.sql("UPDATE assignments SET deleted_at=CURRENT_TIMESTAMP(6) WHERE id=?").param(id).update();
     }
 
     @Transactional
@@ -135,9 +167,10 @@ public class AssignmentService {
     }
 
     Download attachment(long course, long id, long actor, String scope) {
-        boolean teacher = scope.equals("teacher");
-        if (!scope.equals("admin")) scope(course, actor, teacher);
-        get(course, id, teacher, false);
+        boolean staff = !scope.equals("student");
+        if (staff) access.staff(course,actor,false);
+        else access.student(course,actor);
+        get(course,id,staff,false);
         String key = db.sql("SELECT attachment_key FROM assignments WHERE id=? AND attachment_key IS NOT NULL")
                 .param(id).query(String.class).optional().orElseThrow(QuizService::missing);
         return new Download(storage.submissionUrl(key, "assessment.pdf"));
@@ -179,7 +212,7 @@ public class AssignmentService {
     }
 
     private Assignment get(long course,long id,boolean teacher,boolean lock) {
-        return db.sql("SELECT * FROM assignments WHERE course_id=? AND id=? AND (? OR published_at IS NOT NULL)"
+        return db.sql("SELECT * FROM assignments WHERE course_id=? AND id=? AND deleted_at IS NULL AND (? OR published_at IS NOT NULL)"
                         + (lock ? " FOR UPDATE" : ""))
                 .params(course,id,teacher).query(AssignmentService::assignment).optional().orElseThrow(QuizService::missing);
     }

@@ -54,12 +54,14 @@ function InsightCharts({ data, scope, course }: { data: Analysis; scope: Staff; 
   const base = course ? `${courses}/${course}` : courses;
   const work = course ? `${base}/assessments` : courses;
   return <div className="analysis-grid">
-    <MetricChart title="Attendance" href={course ? `${base}/live?view=attendance` : `/${scope}/attendance`} ring empty="No attendance marks recorded." slices={[
+    <MetricChart title="Live lecture attendance"
+      detail={m.present + m.absent > 0 ? `${Math.round(100 * m.present / (m.present + m.absent))}% of marked lectures attended` : undefined} href={course ? `${base}/live?view=attendance` : `/${scope}/attendance`} ring empty="No attendance marks recorded." slices={[
       { label: 'Present', count: m.present, tone: 'accent' },
       { label: 'Absent', count: m.absent, tone: 'amber' },
       { label: 'Recorded as unmarked', count: m.unmarked, tone: 'neutral' },
     ]} />
-    <MetricChart title="Lesson completion" href={base} ring empty="No published lessons for this roster." slices={[
+    <MetricChart title="Recorded lesson completion"
+      detail={m.lessons > 0 ? `${Math.round(100 * m.completedLessons / m.lessons)}% of published videos completed` : undefined} href={base} ring empty="No published lessons for this roster." slices={[
       { label: 'Completed', count: m.completedLessons, tone: 'accent' },
       { label: 'Not completed', count: m.lessons - m.completedLessons, tone: 'blush' },
     ]} />

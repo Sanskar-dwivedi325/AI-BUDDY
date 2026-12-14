@@ -108,7 +108,7 @@ for (const fixture of roles) {
     }
     const attendanceCard = fixture.role === 'student' ? page.locator('.dashboard-metrics > div').filter({
       has: page.getByRole('link', { name: 'Attendance', exact: true }),
-    }) : page.getByRole('figure', { name: 'Attendance', exact: true });
+    }) : page.getByRole('figure', { name: 'Live lecture attendance', exact: true });
     await attendanceCard.click({ position: { x: 12, y: 12 } });
     await expect(page).toHaveURL(new RegExp(`/${fixture.role}/attendance$`));
   });

@@ -468,6 +468,7 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 .lesson-card-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .85rem; list-style: none; padding: 0; }
 .lesson-card-list a { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .8rem; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .lesson-card-list a:hover { background: var(--rose); }
+.lesson-card-list .lesson-choice-number { width: 2rem; background: transparent; color: var(--muted); }
 .lesson-card-list strong { display: block; margin-bottom: .25rem; font-size: 1.13rem; overflow-wrap: anywhere; }
 .lecture-attendance-section, .manual-attendance, .lecture-video { margin-bottom: 1.2rem; }
 .attendance-lecture-card { display: grid; gap: .45rem; color: var(--ink); }
@@ -581,6 +582,12 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 .lesson-choice[aria-current] { border-color: var(--control-line); background: var(--rose); }
 .lesson-choice > span:last-child { min-width: 0; font-weight: 650; }
 .lesson-choice small { display: block; font-size: .81rem; font-weight: 400; color: var(--muted); }
+.certificate-signature { min-width: 14rem; }
+.certificate-signature summary { cursor: pointer; color: var(--link); font-weight: 650; }
+.certificate-signature-pad {
+  display: block; width: min(100%, 28rem); height: auto; background: #fff;
+  border: 1px solid var(--control-line); border-radius: .55rem; touch-action: none;
+}
 .lesson-choice-number {
   display: grid; place-items: center; flex: 0 0 2rem; height: 2rem;
   border-radius: .55rem; background: var(--rose); color: var(--link); font-size: .88rem;

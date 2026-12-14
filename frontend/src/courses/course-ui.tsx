@@ -6,6 +6,12 @@ import learningArt from '../assets/course-ml-reference.png';
 import codeArt from '../assets/course-python-reference.png';
 import databaseArt from '../assets/course-db-reference.png';
 
+export const certificateCriteria = {
+  assignments: 'Assignment completion', quizzes: 'Quiz completion',
+  videos: 'Recorded video completion', liveAttendance: 'Live lecture attendance',
+} as const;
+export type Criteria = Record<keyof typeof certificateCriteria, number | null>;
+
 export type Course = {
   id: number;
   code: string;
@@ -18,14 +24,21 @@ export type Course = {
   version: number;
   enrolledCount: number | null;
   enrolled: boolean;
+  certificateCriteria?: Criteria | null;
+  customThumbnail?: boolean;
 };
 
 export type Person = { id: number; name: string; email: string | null; status: string; courseCount: number };
 
 const covers = { LEARNING: learningArt, CODE: codeArt, DATABASE: databaseArt };
 
-export function Cover({ course, className }: { course: Pick<Course, 'cover'>; className?: string }) {
-  return <img src={covers[course.cover]} alt="" className={className} />;
+export function Cover({ course, className, role }: {
+  course: Pick<Course, 'cover'> & Partial<Pick<Course, 'id' | 'status' | 'customThumbnail'>>;
+  className?: string; role?: Role;
+}) {
+  const scope = course.status === 'PUBLISHED' || !role ? '' : `/${role.toLowerCase()}`;
+  const image = course.customThumbnail ? `/api/v1${scope}/courses/${course.id}/thumbnail` : covers[course.cover];
+  return <img src={image} alt="" className={className} />;
 }
 
 export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs }: {
@@ -104,7 +117,7 @@ export function CourseCards({ courses, role, link, action }: {
   if (!courses.length) return <p className="workspace-panel">No courses found.</p>;
   return <div className="course-grid">{courses.map((course) =>
     <article className="course-card" key={course.id}>
-      <Cover course={course} />
+      <Cover course={course} role={role} />
       <div>
         <p className="course-code">{course.code}</p>
         <h3><a className="stretched-course-link" href={link?.(course) ?? courseHref(course, role)}>{course.title}</a></h3>
@@ -121,7 +134,7 @@ export function CourseCards({ courses, role, link, action }: {
 export function CourseRows({ courses, role }: { courses: Course[]; role: Role }) {
   if (!courses.length) return <p className="workspace-panel">No courses yet.</p>;
   return <ul className="dashboard-course-rows">{courses.map((course) => <li key={course.id}>
-    <Cover course={course} />
+    <Cover course={course} role={role} />
     <div><a className="stretched-course-link" href={courseHref(course, role)}>{course.title}</a><p>{course.code}</p></div>
     {course.enrolledCount !== null && <span>{course.enrolledCount} enrolled</span>}
     <span className="row-arrow" aria-hidden="true">→</span>

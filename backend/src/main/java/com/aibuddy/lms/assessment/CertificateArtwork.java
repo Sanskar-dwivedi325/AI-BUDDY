@@ -18,6 +18,7 @@ import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.pdmodel.graphics.state.RenderingMode;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -35,7 +36,7 @@ final class CertificateArtwork {
 
     private CertificateArtwork() {}
 
-    static byte[] render(String student, String course, String verification, Instant issuedAt, String font) {
+    static byte[] render(String student, String course, String verification, Instant issuedAt, String font, byte[] signature) {
         try (var document = new PDDocument(); var output = new ByteArrayOutputStream()) {
             var page = new PDPage(new PDRectangle(WIDTH, HEIGHT));
             document.addPage(page);
@@ -58,6 +59,12 @@ final class CertificateArtwork {
                 centered(stream, regular, 14, 296, CENTER, 600, MUTED, "for successfully completing", false);
                 centered(stream, names, 28, 251, CENTER, 630, INK, course, names != bold);
 
+                if (signature != null) {
+                    var image = PDImageXObject.createFromByteArray(document, signature, "Teacher signature");
+                    float scale = Math.min(204f / image.getWidth(), 69f / image.getHeight());
+                    float width = scale * image.getWidth();
+                    stream.drawImage(image, 224 - width / 2, 144, width, scale * image.getHeight());
+                }
                 rule(stream, 116, 139, 332, 139, BURGUNDY, .9f);
                 centered(stream, bold, 11, 117, 224, 216, INK, "Teacher signature", false);
                 rule(stream, 460, 139, 676, 139, BORDER, .9f);

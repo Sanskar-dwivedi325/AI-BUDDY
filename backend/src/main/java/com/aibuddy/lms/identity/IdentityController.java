@@ -30,6 +30,8 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -209,8 +211,9 @@ class IdentityController {
 
     @GetMapping("/admin/teachers")
     List<Profile> teachers(@RequestParam(defaultValue = "0") long afterId,
-                           @RequestParam(defaultValue = "") @Size(max = 160) String q) {
-        return store.teacherList(Math.max(afterId, 0), 25, q).stream().map(Profile::from).toList();
+                           @RequestParam(defaultValue = "") @Size(max = 160) String q,
+                           @RequestParam(defaultValue = "") String status) {
+        return store.teacherList(Math.max(afterId, 0), 25, q, status).stream().map(Profile::from).toList();
     }
 
     @PostMapping(path = "/admin/teachers", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -260,7 +263,40 @@ class IdentityController {
         identities.removeAdmin(admin.id(), id);
     }
 
-    @PostMapping("/admin/users/{id}/deactivate")
+    record ManagedProfile(@jakarta.validation.constraints.NotBlank @Size(max=120) String name,
+                          @jakarta.validation.constraints.Pattern(regexp="(?:\\+?[0-9][0-9 ()-]{2,31})?") String phone,
+                          @jakarta.validation.constraints.Email @Size(max=254) String contactEmail) {}
+
+    @GetMapping("/admin/users/{id}/profile")
+    IdentityStore.ContactProfile managedProfile(@PathVariable long id) {
+        return store.managedProfile(id).orElseThrow(IdentityService::missingManagedAccount);
+    }
+
+    @PutMapping("/admin/users/{id}/profile")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void editManagedProfile(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin,
+                            @Valid @RequestBody ManagedProfile profile) {
+        identities.editManagedProfile(admin.id(), id, profile.name(), profile.phone(), profile.contactEmail());
+    }
+
+    @GetMapping("/admin/users/{id}/audit")
+    List<IdentityStore.AuditEntry> accountAudit(@PathVariable long id) {
+        return store.accountAudit(id);
+    }
+
+    @PostMapping("/admin/users/{id}/enable")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void enable(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        identities.enable(admin.id(), id);
+    }
+
+    @DeleteMapping("/admin/users/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteAccount(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        identities.deleteAccount(admin.id(), id);
+    }
+
+    @PostMapping({"/admin/users/{id}/deactivate", "/admin/users/{id}/disable"})
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deactivate(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
         identities.deactivate(admin.id(), id);

@@ -56,7 +56,7 @@ class IdentityStore {
     }
 
     Optional<Account> lockById(long id) {
-        return db.sql("SELECT " + ACCOUNT_FIELDS + " FROM users WHERE id = ? FOR UPDATE")
+        return db.sql("SELECT " + ACCOUNT_FIELDS + " FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE")
                 .param(id).query(ACCOUNT).optional();
     }
 
@@ -93,11 +93,11 @@ class IdentityStore {
                 .param("removePhoto", removePhoto).param("id", id).param("generation", generation).update() == 1;
     }
 
-    List<Account> teacherList(long afterId, int limit, String query) {
+    List<Account> teacherList(long afterId, int limit, String query, String status) {
         return db.sql("SELECT " + ACCOUNT_FIELDS
-                        + " FROM users WHERE role = 'TEACHER' AND id > ?"
-                        + " AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',full_name,email,id)))>0 ORDER BY id LIMIT ?")
-                .params(afterId, query.strip(), limit).query(ACCOUNT).list();
+                        + " FROM users WHERE role = 'TEACHER' AND id > ? AND deleted_at IS NULL"
+                        + " AND (? = '' OR status = ?) AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',full_name,email,id)))>0 ORDER BY id LIMIT ?")
+                .params(afterId, status, status, query.strip(), limit).query(ACCOUNT).list();
     }
 
     List<Account> adminList(long afterId, int limit) {
@@ -178,11 +178,60 @@ class IdentityStore {
 
     void disable(long id) {
         db.sql("""
+                DELETE s FROM SPRING_SESSION s JOIN users u
+                    ON s.PRINCIPAL_NAME=u.email OR s.SESSION_ID=u.login_session_id WHERE u.id=?
+                """).param(id).update();
+        db.sql("""
                 UPDATE users SET status='DISABLED',auth_version=auth_version+1,login_session_id=NULL,login_device=NULL
                 WHERE id=?
                 """)
                 .param(id).update();
         db.sql("DELETE FROM identity_tokens WHERE user_id = ?").param(id).update();
+    }
+
+    Status enable(long id) {
+        db.sql("""
+                UPDATE users SET status=IF(verified_at IS NULL OR password_hash IS NULL,'PENDING','ACTIVE'),
+                    auth_version=auth_version+1 WHERE id=?
+                """).param(id).update();
+        return lockById(id).orElseThrow().status();
+    }
+
+    void deleteAccount(long id) {
+        disable(id);
+        db.sql("""
+                UPDATE users SET deleted_at=CURRENT_TIMESTAMP(6), email=?, full_name='Deleted account',
+                    password_hash=NULL, contact_email=NULL, contact_phone=NULL, profile_photo=NULL, verified_at=NULL
+                WHERE id=?
+                """).params("deleted-" + java.util.UUID.randomUUID() + "@account.invalid", id).update();
+        db.sql("DELETE FROM zoom_hosts WHERE teacher_id=?").param(id).update();
+    }
+
+    Optional<ContactProfile> managedProfile(long id) {
+        return db.sql("""
+                SELECT full_name,email,contact_phone,contact_email,profile_photo IS NOT NULL
+                FROM users WHERE id=? AND role IN ('STUDENT','TEACHER') AND deleted_at IS NULL
+                """).param(id).query((row,index)->new ContactProfile(row.getString(1),row.getString(2),
+                        row.getString(3),row.getString(4),row.getBoolean(5))).optional();
+    }
+
+    void editManagedProfile(long id, String name, String phone, String email) {
+        db.sql("UPDATE users SET full_name=?,contact_phone=?,contact_email=? WHERE id=?")
+                .param(1,name).param(2,phone,Types.VARCHAR).param(3,email,Types.VARCHAR).param(4,id).update();
+    }
+
+    record AuditEntry(long id, Long actorId, String actorName, String event, java.time.Instant occurredAt) {}
+
+    List<AuditEntry> accountAudit(long id) {
+        return db.sql("""
+                SELECT a.id,a.actor_id,u.full_name,a.event_type,a.occurred_at
+                FROM identity_audit a LEFT JOIN users u ON u.id=a.actor_id
+                WHERE a.subject_id=? AND EXISTS (SELECT 1 FROM users subject
+                    WHERE subject.id=a.subject_id AND subject.role IN ('TEACHER','STUDENT')) AND a.event_type IN
+                    ('ACCOUNT_DEACTIVATED','ACCOUNT_ENABLED','ACCOUNT_DELETED','ACCOUNT_PROFILE_EDITED')
+                ORDER BY a.id DESC LIMIT 100
+                """).param(id).query((row,index)->new AuditEntry(row.getLong(1),row.getObject(2,Long.class),
+                        row.getString(3),row.getString(4),row.getTimestamp(5).toInstant())).list();
     }
 
     boolean claimBootstrap() {

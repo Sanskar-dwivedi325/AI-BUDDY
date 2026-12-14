@@ -10,18 +10,19 @@ type NavItem = [label: string, icon: string, href?: string];
 const items: Record<Role, NavItem[]> = {
   STUDENT: [
     ['Overview', '⌂', '/student'], ['My courses', '◇', '/student/courses'], ['Live lectures', '◉', '/student/live'],
-    ['Attendance', '▦', '/student/attendance'], ['Messages', '✉', '/student/messages'],
+    ['Attendance', '▦', '/student/attendance'], ['Certificates', '◇', '/student/certificates'], ['Messages', '✉', '/student/messages'],
     ['Discussions', '☷', '/student/discussions'], ['Find a teacher', '♙', '/student/teachers'],
   ],
   TEACHER: [
     ['Overview', '⌂', '/teacher'], ['My courses', '◇', '/teacher/courses'], ['Video lessons', '▣', '/teacher/videos'],
     ['Live lectures', '◉', '/teacher/live'], ['Attendance', '▦', '/teacher/attendance'],
+    ['Certificates', '◇', '/teacher/certificates'],
     ['Messages', '✉', '/teacher/messages'], ['Discussions', '☷', '/teacher/discussions'], ['Find a student', '♙', '/teacher/students'],
   ],
   ADMIN: [
     ['Overview', '⌂', '/admin'], ['Teachers', '♙', '/admin/teachers'], ['Students', '◇', '/admin/students'],
     ['Courses', '▤', '/admin/courses'], ['Enrollments', '✓', '/admin/enrollments'], ['Attendance', '▦', '/admin/attendance'], ['Reports', '▥'],
-    ['Community reports', '☷', '/admin/community/reports'],
+    ['Certificates', '◇', '/admin/certificates'], ['Community reports', '☷', '/admin/community/reports'],
   ],
 };
 

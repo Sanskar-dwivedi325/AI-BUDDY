@@ -108,7 +108,7 @@ class CourseInsights {
                     SELECT COUNT(*) AS lessons, COUNT(p.completed_at) AS completed_lessons
                     FROM roster r JOIN lessons l ON l.course_id=r.course_id
                     LEFT JOIN lesson_progress p ON p.lesson_id=l.id AND p.student_id=r.student_id
-                    WHERE l.kind='LESSON' AND l.published_at IS NOT NULL AND l.deleted_at IS NULL
+                    WHERE l.published_at IS NOT NULL AND l.deleted_at IS NULL
                 ), quiz_counts AS (
                     SELECT COUNT(*) AS quizzes, SUM(submitted) AS submitted_quizzes,
                            AVG(best_percent) AS average_quiz_percent
@@ -117,11 +117,11 @@ class CourseInsights {
                         FROM (SELECT (SELECT MAX(a.score) FROM quiz_attempts a
                             WHERE a.quiz_id=q.id AND a.student_id=r.student_id AND a.submitted_at IS NOT NULL
                         ) AS score, COALESCE(q.max_points,JSON_LENGTH(q.questions)) AS max_points
-                        FROM roster r JOIN quizzes q ON q.course_id=r.course_id AND q.published_at IS NOT NULL
+                        FROM roster r JOIN quizzes q ON q.course_id=r.course_id AND q.published_at IS NOT NULL AND q.deleted_at IS NULL
                         ) online_quiz
                         UNION ALL
                         SELECT s.id IS NOT NULL, CASE WHEN s.released_at IS NOT NULL THEN s.marks*100.0/a.max_marks END
-                        FROM roster r JOIN assignments a ON a.course_id=r.course_id AND a.published_at IS NOT NULL
+                        FROM roster r JOIN assignments a ON a.course_id=r.course_id AND a.published_at IS NOT NULL AND a.deleted_at IS NULL
                           AND a.assessment_kind='QUIZ'
                         LEFT JOIN assignment_submissions s ON s.id=(
                             SELECT latest.id FROM assignment_submissions latest
@@ -134,7 +134,7 @@ class CourseInsights {
                            COUNT(s.released_at) AS released_assignments,
                            AVG(CASE WHEN s.released_at IS NOT NULL
                                THEN s.marks * 100.0 / NULLIF(a.max_marks,0) END) AS average_assignment_percent
-                    FROM roster r JOIN assignments a ON a.course_id=r.course_id AND a.published_at IS NOT NULL
+                    FROM roster r JOIN assignments a ON a.course_id=r.course_id AND a.published_at IS NOT NULL AND a.deleted_at IS NULL
                       AND a.assessment_kind='ASSIGNMENT'
                     LEFT JOIN assignment_submissions s ON s.id=(
                         SELECT latest.id FROM assignment_submissions latest

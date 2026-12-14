@@ -144,11 +144,19 @@ export function IdentityPage({ path }: { path: string }) {
         <p className="form-links"><a href="/login">Back to sign in</a></p>
       </IdentityLayout>;
     case '/terms':
-      return <IdentityLayout title="Terms of use"
-        intro="This development site is for fictional test accounts only. Do not enter personal information."
-        centered>
-        <p>The institution’s approved policies must be in place before real student registration opens.</p>
-        <a href="/register">Back to registration</a>
+      return <IdentityLayout title="Terms and Conditions" centered>
+        <div className="site-info">
+          <section>
+            <h2>Institutional terms</h2>
+            <p>The institution’s approved terms are not available on this site. Contact your institution’s AI Buddy
+              administrator for the terms that apply to your account.</p>
+            <a href="/contact">Contact and account help</a>
+          </section>
+          <section>
+            <h2>Related information</h2>
+            <a href="/privacy">Privacy Policy</a>{' '}<a href="/about">About AI Buddy</a>
+          </section>
+        </div>
       </IdentityLayout>;
     case '/privacy':
       return <IdentityLayout title="Privacy Policy" intro="How information is used in the AI Buddy preview." centered>
@@ -176,14 +184,20 @@ export function IdentityPage({ path }: { path: string }) {
         <div className="site-info">
           <section>
             <h2>For students</h2>
-            <p>Browse courses, follow lessons and live classes, and keep track of attendance and assessments.</p>
+            <p>Students can create an account and enroll in open courses for free. The course workspace brings together
+              recorded lessons, live schedules, attendance, assignments, quizzes, and certificates.</p>
             <a href="/courses">Browse courses</a>
           </section>
           <section>
             <h2>For teachers and administrators</h2>
-            <p>Teachers manage learning in assigned courses. Administrators invite teachers and manage courses
-              and account access.</p>
+            <p>Administrators invite teachers and assign them to courses. Teachers share course content, manage live
+              sessions, and give feedback to enrolled students.</p>
             <a href="/login">Sign in to your workspace</a>
+          </section>
+          <section>
+            <h2>Course conversations</h2>
+            <p>Discussions are shared with course participants. Messages are private between a student and an assigned teacher.</p>
+            <a href="/contact">Find help</a>
           </section>
         </div>
       </IdentityLayout>;
@@ -192,14 +206,16 @@ export function IdentityPage({ path }: { path: string }) {
         <div className="site-info">
           <section>
             <h2>Course questions</h2>
-            <p>Students and teachers can use Messages in their workspace to contact someone in an active course.</p>
+            <p>Open Messages in your course for a private question, or use Course Discussions for a question the whole
+              course can learn from.</p>
             <a href="/login">Sign in to use Messages</a>
           </section>
           <section>
             <h2>Account, access, or privacy help</h2>
-            <p>Contact your institution’s AI Buddy administrator for account access or privacy requests.
-              A public support inbox hasn’t been configured for this preview.</p>
-            <a href="/forgot-password">Reset your password</a>
+            <p>For enrollment access, account changes, or privacy requests, contact your institution’s AI Buddy
+              administrator. Signed-in teachers can reach the administrator through Teacher support.</p>
+            <a href="/forgot-password">Reset your password</a>{' '}
+            <a href="/login">Sign in for support</a>
           </section>
         </div>
       </IdentityLayout>;

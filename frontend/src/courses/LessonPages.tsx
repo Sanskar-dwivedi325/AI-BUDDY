@@ -28,12 +28,15 @@ export function TeacherVideos() {
   </>;
 }
 
-export function LessonList({ course, teacher }: { course: number; teacher: boolean }) {
-  const base = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
+type LessonScope = 'admin' | 'teacher' | 'student';
+
+export function LessonList({ course, scope, readOnly = false }: { course: number; scope: LessonScope; readOnly?: boolean }) {
+  const teacher = scope !== 'student';
+  const base = `/${scope}/courses/${course}`;
   const after = new URLSearchParams(location.search).get('lessonAfter') ?? '0';
   return <>
     <header className="panel-heading"><h2>Course lessons</h2>
-      {teacher && <a className="button-outline" href={`${base}/lessons/new`}>Add lesson</a>}
+      {teacher && !readOnly && <a className="button-outline" href={`${base}/lessons/new`}>Add lesson</a>}
     </header>
     <Load<Lesson[]> endpoint={`${base}/lessons?after=${encodeURIComponent(after)}`}>{(items) => <>
       {items.length ? <ul className="lesson-card-list">{items.map((lesson, index) => <li key={lesson.id}>
@@ -183,9 +186,20 @@ function CoursePlaylist({ course, path, after, initialLessons }: {
   </div>;
 }
 
-export function LessonRoute({ course, id, teacher }: { course: string; id: string; teacher: boolean }) {
-  const coursePath = `/${teacher ? 'teacher' : 'student'}/courses/${course}`;
+export function LessonRoute({ course, id, scope }: { course: string; id: string; scope: LessonScope }) {
+  if (scope === 'admin') return <Load<Course> endpoint={`/admin/courses/${course}`}>
+    {item => <ScopedLessonRoute course={course} id={id} scope={scope} readOnly={item.status === 'ARCHIVED'} />}
+  </Load>;
+  return <ScopedLessonRoute course={course} id={id} scope={scope} />;
+}
+
+function ScopedLessonRoute({ course, id, scope, readOnly = false }: {
+  course: string; id: string; scope: LessonScope; readOnly?: boolean;
+}) {
+  const teacher = scope !== 'student';
+  const coursePath = `/${scope}/courses/${course}`;
   const lessonPath = `${coursePath}/lessons`;
+  if (id === 'new' && readOnly) return <PageHeading title="Restore the course before adding content" />;
   if (id === 'new' && teacher) return <>
     <PageHeading title="Create video lesson" />
     <section className="workspace-panel edit-panel">
@@ -194,7 +208,7 @@ export function LessonRoute({ course, id, teacher }: { course: string; id: strin
     </section>
   </>;
   return <Load<Lesson> endpoint={`${lessonPath}/${id}`}>{(lesson) => <LessonDetail lesson={lesson}
-    endpoint={`${lessonPath}/${id}`} coursePath={coursePath} teacher={teacher} />}</Load>;
+    endpoint={`${lessonPath}/${id}`} coursePath={coursePath} scope={scope} readOnly={readOnly} />}</Load>;
 }
 
 function CreateLesson({ endpoint }: { endpoint: string }) {
@@ -227,16 +241,18 @@ function LessonFields({ lesson, onSave }: { lesson: Lesson; onSave: (input: obje
   </AuthForm>;
 }
 
-function LessonDetail({ lesson: initialLesson, endpoint, coursePath, teacher }: {
-  lesson: Lesson; endpoint: string; coursePath: string; teacher: boolean;
+function LessonDetail({ lesson: initialLesson, endpoint, coursePath, scope, readOnly }: {
+  lesson: Lesson; endpoint: string; coursePath: string; scope: LessonScope; readOnly: boolean;
 }) {
+  const teacher = scope !== 'student';
+  const name = initialLesson.kind === 'RECORDING' ? 'recording' : 'lesson';
   const [lesson, setLesson] = useState(initialLesson);
   const processing = ['QUEUED', 'PROCESSING'].includes(lesson.status);
   return <>
     <PageHeading title={lesson.title} description={lesson.description}>
       <a className="button-outline" href={coursePath}>Back to course</a>
     </PageHeading>
-    {!teacher ? <LessonPlayer endpoint={endpoint} lesson={lesson} student={lesson.kind === 'LESSON'} /> :
+    {!teacher ? <LessonPlayer endpoint={endpoint} lesson={lesson} student /> :
       <div className="dashboard-grid teacher-lesson-grid">
         <section className="workspace-panel edit-panel">
           <header className="panel-heading">
@@ -248,28 +264,29 @@ function LessonDetail({ lesson: initialLesson, endpoint, coursePath, teacher }: 
           {processing && <><p>The lesson remains hidden until processing finishes and you publish it.</p>
             <button type="button" onClick={() => location.reload()}>Refresh status</button></>}
           {lesson.status === 'FAILED' && <p role="alert">The video could not be processed. Upload a supported file to retry.</p>}
-          {!processing && !['READY', 'PUBLISHED'].includes(lesson.status)
+          {!readOnly && !processing && !['READY', 'PUBLISHED'].includes(lesson.status)
             && <VideoUpload endpoint={endpoint} />}
-          {lesson.status === 'READY' && <AuthForm label="Publish lesson" onSubmit={async () => {
+          {!readOnly && lesson.status === 'READY' && <AuthForm label="Publish lesson" onSubmit={async () => {
             setLesson(await post<Lesson>(`${endpoint}/publish`));
           }} />}
           {lesson.status === 'PUBLISHED' && <LessonPlayer endpoint={endpoint} lesson={lesson} autoPlay />}
         </section>
-        <section className="workspace-panel edit-panel">
-          <h2>Edit lesson</h2>
+        {!readOnly && <section className="workspace-panel edit-panel">
+          <h2>Edit {name}</h2>
           <LessonFields lesson={lesson} onSave={async (input) => {
             await put(endpoint, { ...input, version: lesson.version });
             location.reload();
           }} />
-          {lesson.kind === 'LESSON' && <details className="lesson-delete">
-            <summary>Delete lesson</summary>
-            <p>This removes the lesson from the course and hides it from students. History is retained.</p>
-            <AuthForm label="Confirm delete lesson" onSubmit={async () => {
+          {(name === 'lesson' || scope === 'admin') && <details className="lesson-delete">
+            <summary>Delete {name}</summary>
+            <p>This removes the {name} from the course and hides it from students. History is retained.</p>
+            <AuthForm label={`Confirm delete ${name}`} onSubmit={async () => {
+              if (scope === 'admin' && !confirm(`Delete this ${name}? Students will no longer be able to open it.`)) return;
               await remove(endpoint);
-              location.assign(coursePath);
+              location.assign(name === 'recording' ? coursePath + '/live?view=videos' : coursePath);
             }} />
           </details>}
-        </section>
+        </section>}
       </div>}
   </>;
 }

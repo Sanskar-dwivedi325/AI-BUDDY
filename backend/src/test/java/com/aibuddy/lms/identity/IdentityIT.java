@@ -506,6 +506,75 @@ class IdentityIT {
         }
     }
 
+    @Test
+    void gradebookAveragesEachScoredAssessmentEquallyAndSeparatesAttendanceFromVideoCompletion() {
+        try (var admin=new Client(); var teacher=new Client(); var student=new Client()) {
+            var fixture=learningFixture(admin,teacher,student);
+            long course=fixture.course(), learner=fixture.student();
+            String teacherBook="/teacher/courses/"+course+"/gradebook";
+            var blank=JSON.readTree(teacher.get(teacherBook).body()).get(0);
+            assertThat(blank.path("assignmentAveragePercent").isNull()).isTrue();
+            assertThat(blank.path("quizAveragePercent").isNull()).isTrue();
+            assertThat(blank.path("liveAttendancePercent").isNull()).isTrue();
+            assertThat(blank.path("videoCompletionPercent").isNull()).isTrue();
+
+            db.sql("""
+                    INSERT INTO assignments(course_id,title,instructions,due_at,max_marks,allow_resubmission,published_at,assessment_kind)
+                    VALUES (?,'Small task','Fixture',NOW(),10,TRUE,NOW(),'ASSIGNMENT'),
+                           (?,'Large task','Fixture',NOW(),100,TRUE,NOW(),'ASSIGNMENT'),
+                           (?,'Pending task','Fixture',NOW(),30,TRUE,NOW(),'ASSIGNMENT'),
+                           (?,'Manual quiz','Fixture',NOW(),10,TRUE,NOW(),'QUIZ')
+                    """).params(course,course,course,course).update();
+            db.sql("""
+                    INSERT INTO assignment_submissions(assignment_id,student_id,number,marks,released_at)
+                    SELECT id,?,1,CASE title WHEN 'Small task' THEN 10 WHEN 'Large task' THEN 50 ELSE 10 END,
+                        IF(title='Pending task',NULL,NOW())
+                    FROM assignments WHERE course_id=?
+                    """).params(learner,course).update();
+            db.sql("""
+                    INSERT INTO quizzes(course_id,title,duration_minutes,max_attempts,opens_at,closes_at,questions,published_at,max_points)
+                    VALUES (?,'Online quiz',30,3,NOW(),NOW(),'[]',NOW(),100)
+                    """).param(course).update();
+            db.sql("""
+                    INSERT INTO quiz_attempts(quiz_id,student_id,number,deadline,submitted_at,score)
+                    SELECT q.id,?,n.number,NOW(),NOW(),n.score FROM quizzes q
+                    CROSS JOIN (SELECT 1 AS number,50 AS score UNION ALL SELECT 2,20) n WHERE q.course_id=?
+                    """).params(learner,course).update();
+            db.sql("""
+                    INSERT INTO lessons(course_id,title,description,published_at)
+                    VALUES (?,'First video','Fixture',NOW()),(?,'Second video','Fixture',NOW()),(?,'Draft','Fixture',NULL)
+                    """).params(course,course,course).update();
+            db.sql("""
+                    INSERT INTO lesson_progress(lesson_id,student_id,position_seconds,completed_at)
+                    SELECT id,?,5,NOW() FROM lessons WHERE course_id=? AND title='First video'
+                    """).params(learner,course).update();
+            db.sql("""
+                    INSERT INTO live_lectures(course_id,teacher_id,title,description,begins_at,duration_minutes,status)
+                    SELECT t.course_id,t.teacher_id,n.title,'Fixture',NOW(),30,n.status FROM teacher_courses t
+                    CROSS JOIN (SELECT 'Present' AS title,'ENDED' AS status UNION ALL SELECT 'Unmarked','ENDED'
+                        UNION ALL SELECT 'Cancelled','CANCELLED') n WHERE t.course_id=?
+                    """).param(course).update();
+            db.sql("""
+                    INSERT INTO attendance_records(lecture_id,student_id,status)
+                    SELECT id,?,CASE title WHEN 'Present' THEN 'PRESENT' WHEN 'Cancelled' THEN 'ABSENT' ELSE 'UNMARKED' END
+                    FROM live_lectures WHERE course_id=?
+                    """).params(learner,course).update();
+
+            var teacherResponse=teacher.get(teacherBook);
+            assertThat(teacherResponse.statusCode()).isEqualTo(200);
+            var row=JSON.readTree(teacherResponse.body()).get(0);
+            assertThat(row.path("assignmentAveragePercent").asDouble()).isEqualTo(75);
+            assertThat(row.path("quizAveragePercent").asDouble()).isEqualTo(75);
+            assertThat(row.path("liveAttendancePercent").asDouble()).isEqualTo(100);
+            assertThat(row.path("videoCompletionPercent").asDouble()).isEqualTo(50);
+            assertThat(row.path("assignmentMarks").asInt()).isEqualTo(60);
+            assertThat(row.path("assignmentMax").asInt()).isEqualTo(140);
+            assertThat(admin.get("/admin/courses/"+course+"/gradebook").body()).isEqualTo(teacherResponse.body());
+            assertThat(teacher.get(teacherBook+".csv").body()).contains(",75.00,75.00,100.00,50.00");
+            assertThat(student.get(teacherBook).statusCode()).isEqualTo(403);
+        }
+    }
+
     private record LearningFixture(long course, long student) {}
 
     private LearningFixture learningFixture(Client admin, Client teacher, Client student) {
@@ -880,7 +949,7 @@ class IdentityIT {
             assertThat(analysis.path("averageAssignmentPercent").asDouble()).isEqualTo(90);
             assertThat(analysis.path("averageQuizPercent").asDouble()).isBetween(83.3, 83.4);
             assertThat(admin.put(managed+"/certificate-policy",Map.of("quizPassPercent",80)).statusCode()).isEqualTo(204);
-            assertThat(admin.post(managed+"/certificates",Map.of("studentId",fixture.student())).statusCode()).isEqualTo(409);
+            assertThat(admin.signCertificate(managed+"/certificates",Map.of("studentId",fixture.student())).statusCode()).isEqualTo(409);
             // The embedded media worker is not part of this academic policy test. Seed a published lesson fixture.
             var createdLesson=teacher.post(t+"/lessons",Map.of("title","Completion fixture","description","Test"));
             long fixtureLesson=JSON.readTree(createdLesson.body()).path("id").asLong();
@@ -889,13 +958,13 @@ class IdentityIT {
                     .statusCode()).isEqualTo(200);
             assertThat(JSON.readTree(teacher.get(t + "/analytics").body()).path("metrics")
                     .path("completedLessons").asLong()).isEqualTo(1);
-            var issued=admin.post(managed+"/certificates",Map.of("studentId",fixture.student()));
+            var issued=admin.signCertificate(managed+"/certificates",Map.of("studentId",fixture.student()));
             assertThat(issued.statusCode()).isEqualTo(200);
             String certificate=JSON.readTree(issued.body()).path("id").asString();
             String certificateDownload="/student/certificates/"+certificate+"/download";
             var download=student.get(certificateDownload);
             assertThat(download.statusCode()).isEqualTo(200);
-            assertCertificateArtwork(download.body(),certificate);
+            assertCertificateArtwork(download.body(),certificate,true);
             // Old rows keep their issuance and verification data when their PDF is upgraded.
             db.sql("UPDATE certificates SET storage_key=? WHERE public_id=?")
                     .params("certificates/legacy-"+certificate+".pdf",certificate).update();
@@ -906,16 +975,36 @@ class IdentityIT {
                         .doesNotContain("Test Student");
                 var upgraded=student.get(certificateDownload);
                 assertThat(upgraded.statusCode()).isEqualTo(200);
-                assertCertificateArtwork(upgraded.body(),certificate);
+                assertCertificateArtwork(upgraded.body(),certificate,false);
                 assertThat(publicViewer.get(verificationPath).body()).isEqualTo(originalVerification);
                 assertThat(admin.post(managed+"/certificates/"+certificate+"/revoke",null).statusCode()).isEqualTo(204);
-                assertThat(publicViewer.get(verificationPath).body()).contains("\"revoked\":true");
+                assertThat(publicViewer.get(verificationPath).statusCode()).isEqualTo(404);
+                assertThat(student.get(certificateDownload).statusCode()).isEqualTo(404);
+
+                assertThat(teacher.signCertificate(t+"/certificates",Map.of("studentId",fixture.student())).statusCode())
+                        .isEqualTo(409);
+                var replacementInput=Map.of("studentId",fixture.student(),"reissueOf",certificate);
+                var replacement=teacher.signCertificate(t+"/certificates",replacementInput);
+                assertThat(replacement.statusCode()).isEqualTo(200);
+                var renewed=JSON.readTree(replacement.body());
+                String renewedId=renewed.path("id").asString();
+                assertThat(renewedId).isNotEqualTo(certificate);
+                assertThat(renewed.path("replacesId").asString()).isEqualTo(certificate);
+                assertThat(publicViewer.get("/certificates/verify?id="+renewedId).statusCode()).isEqualTo(200);
+                assertThat(publicViewer.get(verificationPath).statusCode()).isEqualTo(404);
+                assertThat(admin.signCertificate(managed+"/certificates",replacementInput).statusCode()).isEqualTo(409);
+                assertCertificateArtwork(student.get("/student/certificates/"+renewedId+"/download").body(),renewedId,true);
+                assertThat(student.get(s+"/certificates").body()).contains(certificate,renewedId,"\"revoked\":true");
+                assertThat(admin.post(managed+"/certificates/"+renewedId+"/revoke",null).statusCode()).isEqualTo(204);
+                assertThat(admin.signCertificate(managed+"/certificates",
+                        Map.of("studentId",fixture.student(),"reissueOf",renewedId)).statusCode()).isEqualTo(200);
+                assertThat(publicViewer.get("/certificates/verify?id="+renewedId).statusCode()).isEqualTo(404);
             }
             assertThat(student.get(certificateDownload).statusCode()).isEqualTo(404);
         }
     }
 
-    private void assertCertificateArtwork(String grant,String certificate) throws IOException, InterruptedException {
+    private void assertCertificateArtwork(String grant,String certificate,boolean signed) throws IOException, InterruptedException {
         var uri=URI.create(JSON.readTree(grant).path("url").asString());
         try (var client=HttpClient.newHttpClient()) {
             var response=client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build(),
@@ -924,6 +1013,7 @@ class IdentityIT {
             try (var pdf=Loader.loadPDF(response.body())) {
                 var page=pdf.getPage(0).getMediaBox();
                 assertThat(page.getWidth()).isGreaterThan(page.getHeight());
+                assertThat(pdf.getPage(0).getResources().getXObjectNames().iterator().hasNext()).isEqualTo(signed);
                 assertThat(new PDFTextStripper().getText(pdf)).contains("AI Buddy","Certificate of Completion",
                         "Teacher signature","Date issued",certificate);
             }
@@ -1096,6 +1186,188 @@ class IdentityIT {
         }
     }
 
+    @Test
+    void accountAndCourseLifecycleRetainLearningRecords() {
+        try (var admin=new Client(); var teacher=new Client(); var student=new Client(); var guest=new Client()) {
+            var fixture=learningFixture(admin,teacher,student);
+            long course=fixture.course();
+            String a="/admin/courses/"+course;
+            String s="/student/courses/"+course;
+            String t="/teacher/courses/"+course;
+            long teacherId=JSON.readTree(teacher.get("/teacher/session").body()).path("id").asLong();
+            String teacherEmail=JSON.readTree(teacher.get("/teacher/session").body()).path("email").asString();
+            String studentEmail=JSON.readTree(student.get("/student/session").body()).path("email").asString();
+
+            assertThat(teacher.post(a+"/lessons",Map.of("title","Not authorized","description","")).statusCode()).isEqualTo(403);
+            var created=admin.post(a+"/lessons",Map.of("title","Administrator lesson","description","Original"));
+            assertThat(created.statusCode()).isEqualTo(200);
+            long lesson=JSON.readTree(created.body()).path("id").asLong();
+            assertThat(admin.put(a+"/lessons/"+lesson,Map.of("title","Updated lesson","description","Updated","version",0))
+                    .statusCode()).isEqualTo(200);
+            assertThat(teacher.get(t+"/lessons").body()).contains("Updated lesson");
+            assertThat(student.get(s+"/lessons").body()).isEqualTo("[]");
+            assertThat(admin.get("/admin/teachers/"+teacherId+"/courses").body()).contains("Course workflow");
+
+            String teacherAccount="/admin/users/"+teacherId;
+            String studentAccount="/admin/users/"+fixture.student();
+            assertThat(admin.put(teacherAccount+"/profile",Map.of("name","Edited teacher","phone","+91 12345678",
+                    "contactEmail","contact@example.invalid")).statusCode()).isEqualTo(204);
+            assertThat(admin.get(teacherAccount+"/profile").body()).contains("Edited teacher","contact@example.invalid");
+            assertThat(admin.put(studentAccount+"/profile",Map.of("name","Edited student")).statusCode()).isEqualTo(204);
+            assertThat(teacher.post(studentAccount+"/disable",null).statusCode()).isEqualTo(403);
+            assertThat(student.delete(teacherAccount).statusCode()).isEqualTo(403);
+            assertThat(admin.post(teacherAccount+"/disable",null).statusCode()).isEqualTo(204);
+            assertThat(teacher.get(t).statusCode()).isEqualTo(401);
+            assertThat(teacher.login(teacherEmail,START_PASSWORD).statusCode()).isEqualTo(401);
+            assertThat(admin.get("/admin/teachers?status=DISABLED&q=Edited").body()).contains(teacherEmail);
+            assertThat(admin.post(teacherAccount+"/enable",null).statusCode()).isEqualTo(204);
+            assertThat(teacher.login(teacherEmail,START_PASSWORD).statusCode()).isEqualTo(200);
+            assertThat(teacher.get(t+"/lessons").body()).contains("Updated lesson");
+            assertThat(admin.post(studentAccount+"/disable",null).statusCode()).isEqualTo(204);
+            assertThat(student.get(s).statusCode()).isEqualTo(401);
+            assertThat(student.login(studentEmail,START_PASSWORD).statusCode()).isEqualTo(401);
+            assertThat(admin.get("/admin/students?status=DISABLED&q=Edited").body()).contains(studentEmail);
+            assertThat(admin.post(studentAccount+"/enable",null).statusCode()).isEqualTo(204);
+            assertThat(student.login(studentEmail,START_PASSWORD).statusCode()).isEqualTo(200);
+            assertThat(student.get(s).statusCode()).isEqualTo(200);
+            assertThat(admin.get(studentAccount+"/audit").body()).contains("ACCOUNT_DEACTIVATED","ACCOUNT_ENABLED");
+
+            assertThat(admin.post(a+"/archive",null).statusCode()).isEqualTo(204);
+            assertThat(guest.get("/courses/"+course).statusCode()).isEqualTo(404);
+            assertThat(admin.get("/admin/courses?archived=true&q=Course%20workflow").body()).contains("ARCHIVED");
+            assertThat(admin.get(a+"/lessons").body()).contains("Updated lesson");
+            assertThat(admin.get(a+"/students/"+fixture.student()+"/learning").statusCode()).isEqualTo(200);
+            assertThat(admin.post(a+"/restore",null).statusCode()).isEqualTo(204);
+            assertThat(guest.get("/courses/"+course).body()).contains("\"enrollmentOpen\":true");
+            assertThat(admin.delete(teacherAccount).statusCode()).isEqualTo(204);
+            assertThat(teacher.get(t).statusCode()).isEqualTo(401);
+            assertThat(admin.get(a+"/lessons").body()).contains("Updated lesson");
+            assertThat(admin.get(teacherAccount+"/audit").body()).contains("ACCOUNT_DELETED");
+            assertThat(admin.delete(studentAccount).statusCode()).isEqualTo(204);
+            assertThat(student.get(s).statusCode()).isEqualTo(401);
+            assertThat(admin.delete(a).statusCode()).isEqualTo(204);
+            assertThat(admin.post(a+"/restore",null).statusCode()).isEqualTo(404);
+            assertThat(db.sql("SELECT COUNT(*) FROM enrollments WHERE course_id=? AND student_id=?")
+                    .params(course,fixture.student()).query(Integer.class).single()).isEqualTo(1);
+            assertThat(db.sql("SELECT COUNT(*) FROM lessons WHERE id=?").param(lesson).query(Integer.class).single())
+                    .isEqualTo(1);
+        }
+    }
+
+    @Test
+    void adminManagesThumbnailsAndCourseContentWithoutGrantingStudentWrites() throws IOException {
+        try (var admin=new Client(); var teacher=new Client(); var student=new Client(); var guest=new Client()) {
+            var fixture=learningFixture(admin,teacher,student);
+            String a="/admin/courses/"+fixture.course();
+            String s="/student/courses/"+fixture.course();
+            String versioned=JSON.writeValueAsString(Map.of("version",0,"course",
+                    courseInput(uniqueCode(),"Course with thumbnail","PUBLISHED",true)));
+            var image=new ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(16,9,java.awt.image.BufferedImage.TYPE_INT_RGB),
+                    "png",image);
+            assertThat(admin.multipart("PUT",a,Map.of("edit",versioned),"thumbnail","fixture.png",image.toByteArray())
+                    .statusCode()).isEqualTo(200);
+            var thumbnail=guest.get("/courses/"+fixture.course()+"/thumbnail");
+            assertThat(thumbnail.statusCode()).isEqualTo(200);
+            assertThat(thumbnail.headers().firstValue("Content-Type")).contains("image/jpeg");
+            long host=JSON.readTree(teacher.get("/teacher/session").body()).path("id").asLong();
+            var lecture=admin.post(a+"/live",Map.of("teacherId",host,"lecture",Map.of("title","Test lecture","description","",
+                    "beginsAt",Instant.now().plusSeconds(600).toString(),"durationMinutes",30,
+                    "manualJoinUrl","https://meet.google.com/abc-defg-hij")));
+            assertThat(lecture.statusCode()).isEqualTo(200);
+            long live=JSON.readTree(lecture.body()).path("id").asLong();
+            var recording=admin.post(a+"/live/"+live+"/recordings",Map.of("title","Draft recording"));
+            assertThat(recording.statusCode()).isEqualTo(200);
+            long video=JSON.readTree(recording.body()).path("id").asLong();
+            assertThat(admin.get(a+"/lecture-videos?manage=true").body()).contains("Draft recording");
+            assertThat(student.get(s+"/lecture-videos").body()).doesNotContain("Draft recording");
+            assertThat(admin.delete(a+"/lessons/"+video).statusCode()).isEqualTo(204);
+            assertThat(admin.delete(a+"/live/"+live).statusCode()).isEqualTo(204);
+            assertThat(student.get(s+"/live").body()).doesNotContain("Test lecture");
+
+            var draft=new java.util.HashMap<String,Object>(Map.of("title","Admin assignment","instructions","PDF answers",
+                    "dueAt",Instant.now().plusSeconds(600).toString(),"maxMarks",20));
+            long assignment=JSON.readTree(admin.post(a+"/assignments",draft).body()).path("id").asLong();
+            assertThat(assignment).isPositive();
+            draft.put("title","Edited assignment");
+            assertThat(admin.put(a+"/assignments/"+assignment,draft).statusCode()).isEqualTo(200);
+            assertThat(admin.post(a+"/assignments/"+assignment+"/publish",null).statusCode()).isEqualTo(200);
+            assertThat(student.get(s+"/assignments").body()).contains("Edited assignment");
+            assertThat(admin.delete(a+"/assignments/"+assignment).statusCode()).isEqualTo(204);
+            assertThat(student.get(s+"/assignments").body()).doesNotContain("Edited assignment");
+        }
+    }
+
+    @Test
+    void courseCertificateCriteriaAreIndependentAndOverridesAreAdminOnly() {
+        try (var admin=new Client(); var teacher=new Client(); var student=new Client(); var other=new Client()) {
+            var fixture=learningFixture(admin,teacher,student);
+            long course=fixture.course();
+            String a="/admin/courses/"+course;
+            String s="/student/courses/"+course;
+            String t="/teacher/courses/"+course;
+            String certificateStatus=s+"/certificates/status";
+            String code=JSON.readTree(admin.get(a).body()).path("code").asString();
+            var input=new java.util.HashMap<>(courseInput(code,"Criteria fixture","PUBLISHED",true));
+            input.put("certificateCriteria",Map.of("assignments",80,"quizzes",70,"videos",100,"liveAttendance",100));
+            long version=JSON.readTree(admin.get(a).body()).path("version").asLong();
+            assertThat(admin.put(a,Map.of("version",version,"course",input)).statusCode()).isEqualTo(200);
+            assertThat(student.get(certificateStatus).body()).contains("\"status\":\"ELIGIBLE\"", "\"applicable\":false");
+            assertThat(student.get(s+"/certificates").body()).isEqualTo("[]");
+            var lesson=admin.post(a+"/lessons",Map.of("title","Recorded lesson","description","Completion test"));
+            long id=JSON.readTree(lesson.body()).path("id").asLong();
+            db.sql("UPDATE lessons SET published_at=CURRENT_TIMESTAMP(6) WHERE id=?").param(id).update();
+            long host=JSON.readTree(teacher.get("/teacher/session").body()).path("id").asLong();
+            assertThat(admin.post(a+"/live",Map.of("teacherId",host,"lecture",Map.of("title","Independent live mark",
+                    "description","","beginsAt",Instant.now().plusSeconds(600).toString(),"durationMinutes",30,
+                    "manualJoinUrl","https://meet.google.com/abc-defg-hij"))).statusCode()).isEqualTo(200);
+            long lecture=JSON.readTree(admin.get(a+"/live").body()).get(0).path("id").asLong();
+            assertThat(student.get(certificateStatus).body()).contains("NOT_ELIGIBLE");
+            input.put("certificateCriteria",Map.of("assignments",80,"quizzes",70));
+            version=JSON.readTree(admin.get(a).body()).path("version").asLong();
+            assertThat(admin.put(a,Map.of("version",version,"course",input)).statusCode()).isEqualTo(200);
+            assertThat(student.get(certificateStatus).body()).contains("\"status\":\"ELIGIBLE\"");
+            input.put("certificateCriteria",Map.of("assignments",80,"quizzes",70,"videos",100,"liveAttendance",100));
+            version=JSON.readTree(admin.get(a).body()).path("version").asLong();
+            assertThat(admin.put(a,Map.of("version",version,"course",input)).statusCode()).isEqualTo(200);
+            var request=Map.of("studentId",fixture.student());
+            assertThat(teacher.signCertificate(t+"/certificates",request).statusCode()).isEqualTo(409);
+            assertThat(teacher.signCertificate(t+"/certificates",Map.of("studentId",fixture.student(),"override",true))
+                    .statusCode()).isEqualTo(403);
+            assertThat(student.post(a+"/certificates",request).statusCode()).isEqualTo(403);
+            assertThat(student.put(s+"/lessons/"+id+"/progress",Map.of("seconds",15,"completed",true)).statusCode())
+                    .isEqualTo(200);
+            var result=JSON.readTree(student.get(certificateStatus).body());
+            assertThat(result.path("videos").path("completed").asLong()).isEqualTo(1);
+            assertThat(result.path("liveAttendance").path("completed").asLong()).isZero();
+            assertThat(result.path("status").asString()).isEqualTo("NOT_ELIGIBLE");
+
+            String otherEmail=uniqueEmail();
+            activateStudent(other,otherEmail);
+            long otherId=JSON.readTree(other.login(otherEmail,START_PASSWORD).body()).path("id").asLong();
+            assertThat(teacher.get(t+"/students/"+otherId+"/learning").statusCode()).isEqualTo(404);
+            assertThat(other.post(s+"/enroll",null).statusCode()).isEqualTo(200);
+            assertThat(admin.signCertificate(a+"/certificates",Map.of("studentId",otherId,"override",true)).statusCode())
+                    .isEqualTo(200);
+            assertThat(other.get(certificateStatus).body()).contains("ADMIN_OVERRIDE","ISSUED");
+            assertThat(admin.signCertificate(a+"/certificates",Map.of("studentId",otherId,"override",true)).statusCode())
+                    .isEqualTo(409);
+
+            db.sql("INSERT INTO attendance_records(lecture_id,student_id,status) VALUES (?,?,'PRESENT')")
+                    .params(lecture,fixture.student()).update();
+            var learner=JSON.readTree(teacher.get(t+"/students/"+fixture.student()+"/learning").body());
+            assertThat(learner.path("attendance").get(0).path("status").asString()).isEqualTo("PRESENT");
+            assertThat(learner.path("videos").get(0).path("status").asString()).isEqualTo("COMPLETED");
+            assertThat(student.get(certificateStatus).body()).contains("\"status\":\"ELIGIBLE\"");
+            assertThat(teacher.signCertificate(t+"/certificates",request).statusCode()).isEqualTo(200);
+            assertThat(student.get(certificateStatus).body()).contains("ISSUED","ELIGIBILITY","Test Teacher");
+            assertThat(admin.signCertificate(a+"/certificates",request).statusCode()).isEqualTo(409);
+            assertThat(admin.put(a+"/teachers/"+host,Map.of("active",false)).statusCode()).isEqualTo(204);
+            assertThat(teacher.signCertificate(t+"/certificates",request).statusCode()).isEqualTo(404);
+            assertThat(teacher.get(t+"/students/"+fixture.student()+"/learning").statusCode()).isEqualTo(404);
+        }
+    }
+
     private static Map<String, Object> courseInput(String code, String title, String status, boolean open) {
         return Map.of("code", code, "title", title, "status", status, "enrollmentOpen", open,
                 "description", "Fictional test course.", "category", "Testing", "cover", "LEARNING");
@@ -1184,6 +1456,10 @@ class IdentityIT {
             return mutation("PUT", path, body);
         }
 
+        HttpResponse<String> delete(String path) {
+            return mutation("DELETE",path,null);
+        }
+
         private HttpResponse<String> mutation(String method, String path, Object body) {
             var csrf = JSON.readTree(get(AUTH + "/csrf").body());
             return send(http, jsonRequest(method, path, body).header(csrf.path("headerName").asString(),
@@ -1194,18 +1470,44 @@ class IdentityIT {
             return send(http, jsonRequest("POST", path, body));
         }
 
+        HttpResponse<String> signCertificate(String path,Map<String,?> input) {
+            try (var output=new ByteArrayOutputStream()) {
+                var image=new java.awt.image.BufferedImage(80,30,java.awt.image.BufferedImage.TYPE_INT_RGB);
+                var ink=image.createGraphics();
+                try {
+                    ink.setColor(java.awt.Color.WHITE);
+                    ink.fillRect(0,0,80,30);
+                    ink.setColor(java.awt.Color.BLACK);
+                    ink.drawLine(8,23,56,8);
+                    ink.drawLine(21,18,73,22);
+                } finally {
+                    ink.dispose();
+                }
+                javax.imageio.ImageIO.write(image,"PNG",output);
+                return multipart(path,Map.of("certificate",JSON.writeValueAsString(input)),"signature",
+                        "signature.png",output.toByteArray());
+            } catch (IOException error) {
+                throw new AssertionError("Could not create the signature fixture",error);
+            }
+        }
+
         HttpResponse<String> file(String path, String filename, byte[] data) throws IOException {
             return multipart(path, Map.of(), "file", filename, data);
         }
 
         HttpResponse<String> multipart(String path, Map<String, String> fields, String fileField,
                                        String filename, byte[] data) throws IOException {
+            return multipart("POST",path,fields,fileField,filename,data);
+        }
+
+        HttpResponse<String> multipart(String method,String path,Map<String,String> fields,String fileField,
+                                       String filename,byte[] data) throws IOException {
             var csrf = JSON.readTree(get(AUTH + "/csrf").body());
             String boundary = "fixture-" + UUID.randomUUID();
             var body = new ByteArrayOutputStream();
             for (var field : fields.entrySet()) {
                 body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\""
-                          + field.getKey() + "\"\r\n" + (field.getKey().equals("draft") ? "Content-Type: application/json\r\n" : "")
+                          + field.getKey() + "\"\r\n" + (List.of("draft","edit","course","certificate").contains(field.getKey()) ? "Content-Type: application/json\r\n" : "")
                           + "\r\n" + field.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
             }
             if (data != null) {
@@ -1218,7 +1520,7 @@ class IdentityIT {
             body.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
             return send(http,uri(path).header("Content-Type","multipart/form-data; boundary=" + boundary)
                     .header(csrf.path("headerName").asString(),csrf.path("token").asString())
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
+                    .method(method,HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
         }
 
         String sessionCookie() {

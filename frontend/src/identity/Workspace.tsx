@@ -9,6 +9,7 @@ import { CourseRoute } from '../courses/CoursePages';
 import { PageHeading } from '../courses/course-ui';
 import { Notifications } from '../courses/CommunityPages';
 import { ProfilePage } from './ProfilePage';
+import { AccountStatusFilter, accountStatus } from '../courses/AdminAccounts';
 import { AdministratorDirectory } from './AdministratorDirectory';
 
 function requiredRole(path: string): Role | undefined {
@@ -135,7 +136,7 @@ function TeacherDirectory() {
   const [error, setError] = useState('');
   useEffect(() => {
     let current = true;
-    void get<Profile[]>(`/admin/teachers?${new URLSearchParams({ afterId: String(cursor), q: query })}`).then((teachers) => {
+    void get<Profile[]>(`/admin/teachers?${new URLSearchParams({ afterId: String(cursor), q: query, status: accountStatus })}`).then((teachers) => {
       if (current) setRows(teachers);
     }).catch((failure: unknown) => {
       if (!current) return;
@@ -152,6 +153,7 @@ function TeacherDirectory() {
     </PageHeading>
     <form className="catalog-filter" action="/admin/teachers" role="search">
       <label>Search by teacher name, email, or ID<input name="q" type="search" maxLength={160} defaultValue={query} /></label>
+      <AccountStatusFilter />
       <button type="submit">Search</button>
       {query && <a href="/admin/teachers">Clear</a>}
     </form>
@@ -164,17 +166,12 @@ function TeacherDirectory() {
       : rows.length === 0 ? <p>No teachers found on this page.</p>
         : <ul className="teacher-list">{rows.map((teacher) => <li key={teacher.id}>
           <strong><a href={`/admin/teachers/${teacher.id}`}>{teacher.name}</a></strong>
-          <p>{teacher.email} · {teacher.status.toLowerCase()}</p>
+          <p>{teacher.email} · {teacher.status === 'ACTIVE' ? 'Active' : teacher.status === 'DISABLED' ? 'Disabled' : 'Pending'}</p>
           {teacher.status === 'PENDING' && <AuthForm label="Resend invitation" onSubmit={async () => {
             await post(`/admin/teachers/${teacher.id}/resend-invitation`);
             return 'A new invitation was requested.';
           }} />}
-          {teacher.status !== 'DISABLED' && <AuthForm label="Deactivate account" onSubmit={async () => {
-            if (!confirm(`Deactivate ${teacher.name} and revoke their access?`)) return;
-            await post(`/admin/users/${teacher.id}/deactivate`);
-            setRows((data) => data?.map((row) => row.id === teacher.id ? { ...row, status: 'DISABLED' } : row));
-            return 'Account deactivated.';
-          }} />}
+
         </li>)}</ul>}
     {rows?.length === 25 && <button type="button" onClick={() => {
       setCursor(rows[rows.length - 1].id);

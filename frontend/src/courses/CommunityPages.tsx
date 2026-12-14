@@ -73,7 +73,7 @@ export function CourseForum({ scope, course, thread }: { scope: Scope; course: s
       next={replies.length === 50 ? `${path}/${thread}?before=${replies.at(-1)!.id}` : undefined} /></section>
   </>}</Load>;
   return <>
-    <PageHeading title="Course discussions"><a href={`/${scope}/courses/${course}`}>Back to course</a></PageHeading>
+    <PageHeading title="Course discussions" description="Posts and replies are visible to enrolled students and assigned teachers."><a href={`/${scope}/courses/${course}`}>Back to course</a></PageHeading>
     <section className="workspace-panel edit-panel"><h2>Start a discussion</h2>
       <AuthForm label="Post discussion" onSubmit={async (fields) => {
         const created = await post<{ id: number }>(path, { title: fields.get('title'), body: fields.get('body') });
@@ -99,7 +99,7 @@ export function CourseMessages({ scope, course }: { scope: Scope; course: string
   const before = cursor('before');
   const after = cursor('after');
   return <>
-    <PageHeading title="Course messages"><a href={base}>Back to course</a></PageHeading>
+    <PageHeading title="Course messages" description="Private conversations are visible only to the two participants."><a href={base}>Back to course</a></PageHeading>
     <div className="message-workspace">
     <section className="workspace-panel message-contacts"><h2>{scope === 'student' ? 'Assigned teachers' : 'Enrolled students'}</h2>
       <Load<Person[]> endpoint={`${base}/message-contacts?after=${after}`}>{(people) => <>

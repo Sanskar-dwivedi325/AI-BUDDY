@@ -5,6 +5,9 @@ import java.time.LocalDate;
 import java.util.List;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -18,15 +21,19 @@ final class CourseModels {
     enum Cover { LEARNING, CODE, DATABASE }
     enum Scope { PUBLIC, STUDENT, TEACHER, ADMIN }
 
+    record Criteria(@Min(0) @Max(100) Integer assignments, @Min(0) @Max(100) Integer quizzes,
+                    @Min(0) @Max(100) Integer videos, @Min(0) @Max(100) Integer liveAttendance) {}
+
     record Course(long id, String code, String title, String description, String category,
                   Cover cover, State status, boolean enrollmentOpen, long version,
-                  Long enrolledCount, boolean enrolled) {}
+                  Long enrolledCount, boolean enrolled, Criteria certificateCriteria, boolean customThumbnail) {}
 
     record Input(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_-]{1,23}") String code,
                  @NotBlank @Size(max = 160) String title,
                  @NotBlank @Size(max = 4000) String description,
                  @NotBlank @Size(max = 80) String category,
-                 @NotNull Cover cover, @NotNull EditableState status, @NotNull Boolean enrollmentOpen) {}
+                 @NotNull Cover cover, @NotNull EditableState status, @NotNull Boolean enrollmentOpen,
+                 @Valid Criteria certificateCriteria) {}
 
     record Person(long id, String name, String email, String status, long courseCount) {}
     record Assignment(long id, String name, String status, boolean assigned) {}

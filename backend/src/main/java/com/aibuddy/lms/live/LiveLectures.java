@@ -26,10 +26,13 @@ import com.aibuddy.lms.community.CourseNotifications;
 public class LiveLectures {
     record Draft(@NotBlank @Size(max = 160) String title, @NotNull @Size(max = 4000) String description,
                  @NotNull Instant beginsAt, @Min(5) @Max(480) int durationMinutes,
-                 Boolean createInZoom, Boolean cloudRecording, @NotBlank @Size(max = 2048) String manualJoinUrl) {}
+                 Boolean createInZoom, Boolean cloudRecording, @Size(max = 2048) String manualJoinUrl) {}
     record Lecture(long id, long courseId, String title, String description, Instant beginsAt,
                    int durationMinutes, String status, boolean zoomConnected, boolean joinConfigured) {}
     record Link(String url) {}
+    record HostChoice(long id,String name) {}
+    record ManagedLecture(Lecture lecture, long teacherId, String manualJoinUrl) {}
+    record AdminDraft(@NotNull @Min(1) Long teacherId, @jakarta.validation.Valid @NotNull Draft lecture) {}
     record AttendanceLecture(long id, long courseId, String courseTitle, String title, Instant beginsAt,
                              int durationMinutes, String status) {}
     record TeachingSchedule(long id, long courseId, String courseTitle, String title, Instant beginsAt, String status) {}
@@ -78,7 +81,17 @@ public class LiveLectures {
                 .params(course, id, teacher).query(LiveLectures::view).optional().orElseThrow(LiveLectures::missing);
     }
 
-    List<Lecture> adminList(long course) {
+    List<HostChoice> activeHosts(long course,long admin) {
+        access.staff(course,admin,false);
+        return db.sql("""
+                SELECT u.id,u.full_name FROM teacher_courses t JOIN users u ON u.id=t.teacher_id
+                WHERE t.course_id=? AND t.revoked_at IS NULL AND u.status='ACTIVE' AND u.role='TEACHER'
+                ORDER BY u.full_name,u.id
+                """).param(course).query((row,index)->new HostChoice(row.getLong(1),row.getString(2))).list();
+    }
+
+    List<Lecture> adminList(long course,long admin) {
+        access.staff(course,admin,false);
         return db.sql("SELECT * FROM live_lectures WHERE course_id=? ORDER BY begins_at DESC,id DESC LIMIT 100")
                 .param(course).query(LiveLectures::view).list();
     }
@@ -102,16 +115,21 @@ public class LiveLectures {
 
     @Transactional
     public Lecture schedule(long course, long actor, Draft input) {
-        access.teacher(course, actor);
+        access.staff(course, actor, true);
+        return scheduleForTeacher(course,actor,input);
+    }
+
+    @Transactional
+    public Lecture adminSchedule(long course,long admin,AdminDraft input) {
+        access.staff(course,admin,true);
+        access.teacher(course,input.teacherId());
+        return scheduleForTeacher(course,input.teacherId(),input.lecture());
+    }
+
+    private Lecture scheduleForTeacher(long course,long actor,Draft input) {
+        validateSchedule(input);
         Instant start = input.beginsAt();
-        Instant now = Instant.now();
-        if (!start.isAfter(now) || start.isAfter(now.plus(Duration.ofDays(366)))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a future date within one year.");
-        }
         String join = input.manualJoinUrl().strip();
-        if (Boolean.TRUE.equals(input.createInZoom()) || Boolean.TRUE.equals(input.cloudRecording()) || !validMeetingLink(join)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use an HTTPS meeting link from Zoom, Google Meet, or Microsoft Teams.");
-        }
         var key = new GeneratedKeyHolder();
         db.sql("""
                 INSERT INTO live_lectures (course_id,teacher_id,title,description,begins_at,duration_minutes,join_url)
@@ -122,6 +140,58 @@ public class LiveLectures {
         notifications.students(course, "LECTURE_SCHEDULED", "Live lecture scheduled", input.title().strip(), "/live");
         return db.sql("SELECT * FROM live_lectures WHERE id=?").param(key.getKey().longValue())
                 .query(LiveLectures::view).single();
+    }
+
+    private static void validateSchedule(Draft input) {
+        Instant start = input.beginsAt();
+        Instant now = Instant.now();
+        if (!start.isAfter(now) || start.isAfter(now.plus(Duration.ofDays(366)))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a future date within one year.");
+        }
+        String join = input.manualJoinUrl() == null ? "" : input.manualJoinUrl().strip();
+        if (Boolean.TRUE.equals(input.createInZoom()) || Boolean.TRUE.equals(input.cloudRecording()) || !validMeetingLink(join)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use an HTTPS meeting link from Zoom, Google Meet, or Microsoft Teams.");
+        }
+    }
+
+    ManagedLecture adminLecture(long course,long id,long actor) {
+        access.staff(course,actor,false);
+        return db.sql("SELECT * FROM live_lectures WHERE course_id=? AND id=?")
+                .params(course,id).query((row,index)->new ManagedLecture(view(row,index),row.getLong("teacher_id"),
+                        row.getString("zoom_meeting_id")==null ? row.getString("join_url") : null))
+                .optional().orElseThrow(LiveLectures::missing);
+    }
+
+    @Transactional
+    public void adminEdit(long course,long id,long actor,AdminDraft input) {
+        access.staff(course,actor,true);
+        var existing = adminLecture(course,id,actor);
+        var draft = input.lecture();
+        if (existing.lecture().status().equals("CANCELLED")) throw missing();
+        if (existing.lecture().zoomConnected() || !existing.lecture().beginsAt().isAfter(Instant.now())
+                || !existing.lecture().status().equals("SCHEDULED")) {
+            db.sql("UPDATE live_lectures SET title=?,description=? WHERE course_id=? AND id=?")
+                    .params(draft.title().strip(),draft.description().strip(),course,id).update();
+            return;
+        }
+        access.teacher(course,input.teacherId());
+        validateSchedule(draft);
+        db.sql("""
+                UPDATE live_lectures SET title=?,description=?,begins_at=?,duration_minutes=?,join_url=?,teacher_id=?
+                WHERE course_id=? AND id=? AND status='SCHEDULED' AND zoom_meeting_id IS NULL
+                """).params(draft.title().strip(),draft.description().strip(),Timestamp.from(draft.beginsAt()),
+                        draft.durationMinutes(),draft.manualJoinUrl().strip(),input.teacherId(),course,id).update();
+    }
+
+    @Transactional
+    public void adminRemove(long course,long id,long actor) {
+        access.staff(course,actor,true);
+        int updated = db.sql("""
+                UPDATE live_lectures SET status='CANCELLED' WHERE course_id=? AND id=? AND status<>'CANCELLED'
+                """).params(course,id).update();
+        if (updated == 0) throw missing();
+        notifications.students(course,"LECTURE_CANCELLED","Live lecture removed",
+                "The lecture is no longer on the course schedule.","/live");
     }
 
     private static boolean validMeetingLink(String url) {

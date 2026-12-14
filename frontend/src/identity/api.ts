@@ -65,9 +65,17 @@ export function remove(path: string): Promise<void> {
   return mutation<void>('DELETE', path);
 }
 
-export async function postForm<T>(path: string, body: FormData): Promise<T> {
+export function postForm<T>(path: string, body: FormData): Promise<T> {
+  return submitForm('POST', path, body);
+}
+
+export function putForm<T>(path: string, body: FormData): Promise<T> {
+  return submitForm('PUT', path, body);
+}
+
+async function submitForm<T>(method: 'POST' | 'PUT', path: string, body: FormData): Promise<T> {
   const csrf = await get<{ token: string; headerName: string }>('/auth/csrf');
-  return request<T>(path, { method: 'POST', headers: { [csrf.headerName]: csrf.token }, body });
+  return request<T>(path, { method, headers: { [csrf.headerName]: csrf.token }, body });
 }
 
 async function mutation<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: object): Promise<T> {

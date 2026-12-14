@@ -12,14 +12,29 @@ import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.ActiveProfiles;
+import org.testcontainers.mysql.MySQLContainer;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ActiveProfiles("local")
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "server.address=127.0.0.1")
 class FoundationIT {
+    @TestConfiguration(proxyBeanMethods=false)
+    static class DisposableDatabase {
+        @Bean
+        @ServiceConnection
+        MySQLContainer mysql() {
+            return new MySQLContainer("mysql:8.4.9");
+        }
+    }
+
     @LocalServerPort
     private int port;
 
@@ -41,7 +56,8 @@ class FoundationIT {
         }
 
         assertThat(flyway.info().applied())
-                .anyMatch(migration -> MigrationVersion.fromVersion("1").equals(migration.getVersion()));
+                .anyMatch(migration -> MigrationVersion.fromVersion("1").equals(migration.getVersion()))
+                .anyMatch(migration -> MigrationVersion.fromVersion("22").equals(migration.getVersion()));
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
     }

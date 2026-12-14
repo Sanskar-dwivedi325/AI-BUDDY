@@ -57,8 +57,18 @@ public class CourseService {
                 .query(CourseService::course).list();
     }
 
+    List<Course> adminList(long before, String query, boolean archived) {
+        return list(Scope.ADMIN, null, before, query, PAGE_SIZE, archived);
+    }
+
     private List<Course> list(Scope scope, Long actor, long before, String query, int limit) {
-        return courses(scope, actor, """
+        return list(scope, actor, before, query, limit, false);
+    }
+
+    private List<Course> list(Scope scope, Long actor, long before, String query, int limit, boolean archived) {
+        String lifecycle = scope != Scope.ADMIN ? "" : archived
+                ? "AND c.status='ARCHIVED' " : "AND c.status<>'ARCHIVED' ";
+        return courses(scope, actor, lifecycle + """
                 AND (:before = 0 OR c.id < :before)
                 AND (:query = '' OR LOCATE(:query, CONCAT_WS(' ', c.code, c.title, c.category)) > 0)
                 ORDER BY c.id DESC LIMIT :limit
@@ -81,8 +91,12 @@ public class CourseService {
         String count = scope == Scope.TEACHER || scope == Scope.ADMIN ? STUDENT_COUNT : "NULL";
         String enrolled = actor != null && (scope == Scope.PUBLIC || scope == Scope.STUDENT)
                 ? ACTIVE_ENROLLMENT : "FALSE";
-        var spec = db.sql("SELECT c.*, " + count + " AS enrolled_count, " + enrolled
-                + " AS enrolled FROM courses c WHERE " + rule + " " + suffix);
+        var spec = db.sql("""
+                SELECT c.id,c.code,c.title,c.description,c.category,c.cover,c.status,c.enrollment_open,c.version,
+                    c.criteria_configured,c.assignment_completion,c.quiz_completion,c.video_completion,c.live_attendance,
+                    c.thumbnail IS NOT NULL AS custom_thumbnail,
+                """ + count + " AS enrolled_count, " + enrolled
+                + " AS enrolled FROM courses c WHERE c.deleted_at IS NULL AND " + rule + " " + suffix);
         if (scope == Scope.STUDENT || scope == Scope.TEACHER || (scope == Scope.PUBLIC && actor != null)) {
             spec.param("actor", actor);
         }
@@ -93,11 +107,15 @@ public class CourseService {
         return new Course(row.getLong("id"), row.getString("code"), row.getString("title"),
                 row.getString("description"), row.getString("category"), Cover.valueOf(row.getString("cover")),
                 State.valueOf(row.getString("status")), row.getBoolean("enrollment_open"), row.getLong("version"),
-                row.getObject("enrolled_count", Long.class), row.getBoolean("enrolled"));
+                row.getObject("enrolled_count", Long.class), row.getBoolean("enrolled"),
+                row.getBoolean("criteria_configured") ? new Criteria(
+                        row.getObject("assignment_completion", Integer.class), row.getObject("quiz_completion", Integer.class),
+                        row.getObject("video_completion", Integer.class), row.getObject("live_attendance", Integer.class)) : null,
+                row.getBoolean("custom_thumbnail"));
     }
 
     @Transactional
-    public Course create(long actor, Input input) {
+    public Course create(long actor, Input input, byte[] thumbnail) {
         var key = new GeneratedKeyHolder();
         try {
             fields(db.sql("""
@@ -108,12 +126,14 @@ public class CourseService {
             throw conflict("A course already uses this code.");
         }
         long id = key.getKey().longValue();
+        saveCriteria(id, input.certificateCriteria());
+        updateThumbnail(id,thumbnail,false);
         audit(id, actor, null, "COURSE_CREATED");
         return detail(Scope.ADMIN, actor, id);
     }
 
     @Transactional
-    public Course edit(long actor, long id, long version, Input input) {
+    public Course edit(long actor, long id, long version, Input input, byte[] thumbnail, boolean removeThumbnail) {
         State previous = lockCourse(id);
         if (previous == State.ARCHIVED) throw conflict("Archived courses cannot be edited.");
         if (previous == State.PUBLISHED && input.status() == EditableState.DRAFT) {
@@ -129,6 +149,8 @@ public class CourseService {
         } catch (DuplicateKeyException ex) {
             throw conflict("A course already uses this code.");
         }
+        saveCriteria(id, input.certificateCriteria());
+        updateThumbnail(id,thumbnail,removeThumbnail);
         audit(id, actor, null, "COURSE_UPDATED");
         return detail(Scope.ADMIN, actor, id);
     }
@@ -136,9 +158,56 @@ public class CourseService {
     @Transactional
     public void archive(long actor, long id) {
         if (lockCourse(id) == State.ARCHIVED) return;
-        db.sql("UPDATE courses SET status = 'ARCHIVED', enrollment_open = FALSE, version = version + 1 WHERE id = ?")
+        db.sql("""
+                UPDATE courses SET archived_from=status, archived_enrollment_open=enrollment_open,
+                    status='ARCHIVED', enrollment_open=FALSE, version=version+1 WHERE id=?
+                """)
                 .param(id).update();
         audit(id, actor, null, "COURSE_ARCHIVED");
+    }
+
+    @Transactional
+    public void restore(long actor, long id) {
+        if (lockCourse(id) != State.ARCHIVED) return;
+        db.sql("""
+                UPDATE courses SET status=COALESCE(archived_from,'DRAFT'),
+                    enrollment_open=COALESCE(archived_enrollment_open,FALSE), archived_from=NULL,
+                    archived_enrollment_open=NULL, version=version+1 WHERE id=?
+                """).param(id).update();
+        audit(id, actor, null, "COURSE_RESTORED");
+    }
+
+    @Transactional
+    public void delete(long actor, long id) {
+        lockCourse(id);
+        db.sql("""
+                UPDATE courses SET deleted_at=CURRENT_TIMESTAMP(6), status='ARCHIVED',
+                    enrollment_open=FALSE, version=version+1 WHERE id=?
+                """).param(id).update();
+        audit(id, actor, null, "COURSE_DELETED");
+    }
+
+    @Transactional(readOnly=true)
+    public byte[] thumbnail(Scope scope, Long actor, long id) {
+        detail(scope,actor,id);
+        return db.sql("SELECT thumbnail FROM courses WHERE id=? AND thumbnail IS NOT NULL").param(id)
+                .query((row,index)->row.getBytes(1)).optional().orElseThrow(CourseService::notFound);
+    }
+
+    private void updateThumbnail(long id, byte[] thumbnail, boolean remove) {
+        if (thumbnail == null && !remove) return;
+        db.sql("UPDATE courses SET thumbnail=:thumbnail WHERE id=:id").param("id",id)
+                .param("thumbnail",thumbnail,Types.BLOB).update();
+    }
+
+    private void saveCriteria(long id, Criteria criteria) {
+        if (criteria == null) return;
+        db.sql("""
+                UPDATE courses SET criteria_configured=TRUE, assignment_completion=:assignments,
+                    quiz_completion=:quizzes, video_completion=:videos, live_attendance=:live WHERE id=:id
+                """).param("assignments", criteria.assignments(), Types.INTEGER)
+                .param("quizzes", criteria.quizzes(), Types.INTEGER).param("videos", criteria.videos(), Types.INTEGER)
+                .param("live", criteria.liveAttendance(), Types.INTEGER).param("id", id).update();
     }
 
     @Transactional
@@ -208,7 +277,7 @@ public class CourseService {
         return db.sql("""
                 SELECT u.id,u.full_name,u.status,t.teacher_id IS NOT NULL AND t.revoked_at IS NULL AS assigned
                 FROM users u LEFT JOIN teacher_courses t ON t.teacher_id = u.id AND t.course_id = ?
-                WHERE u.role = 'TEACHER' AND u.id > ? AND (u.status <> 'DISABLED' OR t.revoked_at IS NULL
+                WHERE u.role = 'TEACHER' AND u.deleted_at IS NULL AND u.id > ? AND (u.status <> 'DISABLED' OR t.revoked_at IS NULL
                 AND t.teacher_id IS NOT NULL) ORDER BY u.id LIMIT 24
                 """).params(courseId, after).query((row, index) -> new Assignment(
                         row.getLong("id"), row.getString("full_name"), row.getString("status"),
@@ -242,29 +311,41 @@ public class CourseService {
                          WHEN u.status <> 'ACTIVE' THEN 'ACCOUNT_DISABLED' ELSE 'ACTIVE' END AS state
                 FROM enrollments e JOIN courses c ON c.id = e.course_id JOIN users u ON u.id = e.student_id
                 WHERE (:student IS NULL OR e.student_id = :student) AND (:course IS NULL OR e.course_id = :course)
-                ORDER BY e.enrolled_at DESC, e.course_id DESC, e.student_id DESC LIMIT 50
-                """).param("student", studentId, Types.BIGINT).param("course", course, Types.BIGINT)
+                ORDER BY e.enrolled_at DESC, e.course_id DESC, e.student_id DESC
+                """ + (studentId == null ? " LIMIT 50" : "")).param("student", studentId, Types.BIGINT)
+                .param("course", course, Types.BIGINT)
                 .query((row, index) -> new Enrollment(
                         row.getLong("course_id"), row.getString("title"), row.getLong("student_id"),
                         row.getString("full_name"), row.getTimestamp("enrolled_at").toInstant(),
                         row.getString("state"))).list();
     }
 
-    List<Person> students(long after, String query) {
+    List<Person> students(long after, String query, String status) {
         return db.sql("""
                 SELECT u.id,u.full_name,u.email,u.status,(SELECT COUNT(*) FROM enrollments e
                 JOIN courses c ON c.id = e.course_id AND c.status = 'PUBLISHED'
                 WHERE e.student_id = u.id AND e.revoked_at IS NULL) AS course_count
-                FROM users u WHERE u.role = 'STUDENT' AND u.id > ?
+                FROM users u WHERE u.role = 'STUDENT' AND u.id > ? AND u.deleted_at IS NULL
+                    AND (? = '' OR u.status = ?)
                     AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
                 ORDER BY u.id LIMIT 24
-                """).params(after, query.strip()).query(CourseService::person).list();
+                """).params(after, status, status, query.strip()).query(CourseService::person).list();
     }
 
     Person person(long id, String role) {
         return db.sql("""
-                SELECT u.id,u.full_name,u.email,u.status,0 AS course_count FROM users u WHERE u.id = ? AND u.role = ?
+                SELECT u.id,u.full_name,u.email,u.status,0 AS course_count FROM users u WHERE u.id = ? AND u.role = ? AND u.deleted_at IS NULL
                 """).params(id, role).query(CourseService::person).optional().orElseThrow(CourseService::notFound);
+    }
+
+    List<Assignment> teacherAssignments(long teacher, long after) {
+        person(teacher, "TEACHER");
+        return db.sql("""
+                SELECT c.id,c.title,c.status,t.teacher_id IS NOT NULL
+                FROM courses c LEFT JOIN teacher_courses t ON t.course_id=c.id AND t.teacher_id=? AND t.revoked_at IS NULL
+                WHERE c.id>? AND c.deleted_at IS NULL ORDER BY c.id LIMIT 24
+                """).params(teacher, after).query((row,index) -> new Assignment(
+                        row.getLong(1),row.getString(2),row.getString(3),row.getBoolean(4))).list();
     }
 
     @Transactional(readOnly = true)
@@ -292,7 +373,7 @@ public class CourseService {
                         SELECT u.id,u.full_name,NULL AS email,u.status,(SELECT COUNT(*) FROM teacher_courses t
                             JOIN courses c ON c.id=t.course_id AND c.status<>'ARCHIVED'
                             WHERE t.teacher_id=u.id AND t.revoked_at IS NULL) AS course_count
-                        FROM users u WHERE u.role='TEACHER' AND u.status<>'DISABLED' ORDER BY u.id DESC LIMIT 3
+                        FROM users u WHERE u.role='TEACHER' AND u.status<>'DISABLED' AND u.deleted_at IS NULL ORDER BY u.id DESC LIMIT 3
                         """).query(CourseService::person).list(),
                     db.sql("""
                             SELECT a.action, c.title, a.occurred_at FROM course_activity a
@@ -384,7 +465,7 @@ public class CourseService {
     }
 
     private State lockCourse(long id) {
-        return db.sql("SELECT status FROM courses WHERE id = ? FOR UPDATE").param(id)
+        return db.sql("SELECT status FROM courses WHERE id = ? AND deleted_at IS NULL FOR UPDATE").param(id)
                 .query(String.class).optional().map(State::valueOf).orElseThrow(CourseService::notFound);
     }
 
