@@ -9,6 +9,7 @@ import java.util.Locale;
 import org.springframework.http.HttpStatus;
 
 final class IdentityRules {
+    static final String DOTTED_EMAIL = "(?:[^@\\s]+@[^@\\s.]+(?:\\.[^@\\s.]+)+)?";
     private IdentityRules() {}
 
     static String email(String email) {

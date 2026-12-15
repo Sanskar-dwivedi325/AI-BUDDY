@@ -38,16 +38,19 @@ public class QuizService {
     }
     record Prompt(String prompt, List<String> options) {}
     record Draft(@NotBlank @Size(max=160) String title, @Min(1) @Max(180) int durationMinutes,
-                 @Min(1) @Max(5) int maxAttempts, @NotNull Instant opensAt, @NotNull Instant closesAt,
+                 @Min(1) @Max(5) int maxAttempts, Instant opensAt, Instant closesAt,
                  @NotNull @Size(min=1,max=50) List<@NotNull @Valid Question> questions) {}
     record Summary(long id, String title, int durationMinutes, int maxAttempts, Instant opensAt, Instant closesAt,
                    boolean published, long version) {}
     record Editor(Summary quiz, List<Question> questions) {}
     record Answer(@Min(0) int question, @Min(0) int option) {}
-    record Attempt(long id, Instant deadline, boolean submitted, Integer score, int total, List<Prompt> questions,
+    record Attempt(long id, Instant startedAt, Instant deadline, Instant serverTime, boolean submitted,
+                   boolean timedOut, Integer score, int total, List<Prompt> questions,
                    Map<Integer,Integer> answers) {}
+    record StartDetails(Summary quiz, Long latestAttempt, boolean inProgress, int attemptsUsed) {}
     private record Stored(Summary quiz, List<Question> questions) {}
-    private record Record(long id, long quiz, Instant deadline, Instant submittedAt, Integer score) {}
+    private record Record(long id, long quiz, Instant startedAt, Instant deadline, Instant submittedAt,
+                          boolean timedOut, Integer score) {}
     private final JdbcClient db;
     private final CourseAccess access;
     private final ObjectMapper json;
@@ -86,10 +89,10 @@ public class QuizService {
         validate(input);
         var key = new GeneratedKeyHolder();
         db.sql("""
-                INSERT INTO quizzes (course_id,title,duration_minutes,max_attempts,opens_at,closes_at,questions,max_points)
-                VALUES (?,?,?,?,?,?,?,?)
+                INSERT INTO quizzes (course_id,title,duration_minutes,max_attempts,questions,max_points)
+                VALUES (?,?,?,?,?,?)
                 """).params(course,input.title().strip(),input.durationMinutes(),input.maxAttempts(),
-                Timestamp.from(input.opensAt()),Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),total(input.questions()))
+                json.writeValueAsString(input.questions()),total(input.questions()))
                 .update(key,"id");
         return quiz(course,key.getKey().longValue(),false).quiz();
     }
@@ -99,10 +102,10 @@ public class QuizService {
         access.staff(course, teacher, true);
         validate(input);
         if (db.sql("""
-                UPDATE quizzes SET title=?,duration_minutes=?,max_attempts=?,opens_at=?,closes_at=?,questions=?,max_points=?,version=version+1
+                UPDATE quizzes SET title=?,duration_minutes=?,max_attempts=?,questions=?,max_points=?,version=version+1
                 WHERE id=? AND course_id=? AND version=? AND published_at IS NULL AND deleted_at IS NULL
-                """).params(input.title().strip(),input.durationMinutes(),input.maxAttempts(),Timestamp.from(input.opensAt()),
-                Timestamp.from(input.closesAt()),json.writeValueAsString(input.questions()),total(input.questions()),id,course,version).update() != 1) {
+                """).params(input.title().strip(),input.durationMinutes(),input.maxAttempts(),
+                json.writeValueAsString(input.questions()),total(input.questions()),id,course,version).update() != 1) {
             throw conflict("This quiz changed or was published. Reload the draft.");
         }
         return quiz(course,id,false).quiz();
@@ -113,9 +116,8 @@ public class QuizService {
         access.staff(course, teacher, true);
         Stored row = quiz(course,id,true);
         if (!row.quiz().published()) {
-            if (!row.quiz().closesAt().isAfter(Instant.now())) throw conflict("This quiz has already closed.");
             db.sql("UPDATE quizzes SET published_at=CURRENT_TIMESTAMP(6),version=version+1 WHERE id=?").param(id).update();
-            notifications.students(course, "QUIZ_PUBLISHED", "New quiz", row.quiz().title(), "/assessments#quizzes");
+            notifications.students(course,"QUIZ_PUBLISHED","New quiz",row.quiz().title(),"/quizzes/" + id,"quiz:" + id);
         }
         return quiz(course,id,false).quiz();
     }
@@ -134,42 +136,64 @@ public class QuizService {
         db.sql("UPDATE quizzes SET deleted_at=CURRENT_TIMESTAMP(6),version=version+1 WHERE id=?").param(id).update();
     }
 
+    StartDetails startDetails(long course, long id, long student) {
+        access.student(course, student);
+        Summary summary = quiz(course, id, false).quiz();
+        if (!summary.published()) throw missing();
+        return db.sql("""
+                SELECT id,number,submitted_at FROM quiz_attempts WHERE quiz_id=? AND student_id=?
+                ORDER BY number DESC LIMIT 1
+                """).params(id,student).query((row,index) -> new StartDetails(summary,row.getLong(1),
+                        row.getTimestamp(3)==null,row.getInt(2))).optional()
+                .orElse(new StartDetails(summary,null,false,0));
+    }
+
+    @Transactional
+    public void updateDuration(long course, long id, long actor, long version, int durationMinutes) {
+        access.staff(course, actor, true);
+        if (db.sql("""
+                UPDATE quizzes SET duration_minutes=?,version=version+1
+                WHERE course_id=? AND id=? AND version=? AND published_at IS NOT NULL AND deleted_at IS NULL
+                """).params(durationMinutes,course,id,version).update() != 1) {
+            throw conflict("The quiz changed. Reload before updating its duration.");
+        }
+    }
+
     @Transactional
     public Attempt start(long course, long id, long student) {
         access.student(course, student);
         Stored chosen = quiz(course,id,true);
         if (!chosen.quiz().published()) throw missing();
-        Instant now = Instant.now();
         var active = db.sql("""
                 SELECT * FROM quiz_attempts WHERE quiz_id=? AND student_id=? AND submitted_at IS NULL
                 ORDER BY number DESC LIMIT 1 FOR UPDATE
                 """).params(id,student).query(QuizService::row).optional();
-        if (active.isPresent() && active.get().deadline().isAfter(now)) return view(active.get(), chosen);
-        active.ifPresent(previous -> score(previous,chosen));
-        if (now.isBefore(chosen.quiz().opensAt()) || !now.isBefore(chosen.quiz().closesAt())) {
-            throw conflict("The quiz is not accepting attempts.");
+        Instant now = Instant.now();
+        if (active.isPresent()) {
+            var previous = active.get();
+            return view(previous.deadline().isAfter(now) ? previous : score(previous,chosen,true),chosen);
         }
         int next = db.sql("SELECT COUNT(*) FROM quiz_attempts WHERE quiz_id=? AND student_id=?")
                 .params(id,student).query(Integer.class).single() + 1;
         if (next > chosen.quiz().maxAttempts()) throw conflict("No attempts remain.");
         Instant deadline = now.plus(Duration.ofMinutes(chosen.quiz().durationMinutes()));
-        if (chosen.quiz().closesAt().isBefore(deadline)) deadline = chosen.quiz().closesAt();
         var key = new GeneratedKeyHolder();
-        db.sql("INSERT INTO quiz_attempts (quiz_id,student_id,number,deadline) VALUES (?,?,?,?)")
-                .params(id,student,next,Timestamp.from(deadline)).update(key,"id");
-        return view(new Record(key.getKey().longValue(),id,deadline,null,null),chosen);
+        db.sql("INSERT INTO quiz_attempts (quiz_id,student_id,number,started_at,deadline) VALUES (?,?,?,?,?)")
+                .params(id,student,next,Timestamp.from(now),Timestamp.from(deadline)).update(key,"id");
+        return view(new Record(key.getKey().longValue(),id,now,deadline,null,false,null),chosen);
     }
 
     @Transactional
     public Attempt attempt(long course, long id, long student, Answer answer, boolean submit) {
         access.student(course, student);
         Record current = db.sql("""
-                SELECT a.* FROM quiz_attempts a JOIN quizzes q ON q.id=a.quiz_id
-                WHERE a.id=? AND a.student_id=? AND q.course_id=? AND q.deleted_at IS NULL FOR UPDATE
+                SELECT a.* FROM quizzes q JOIN quiz_attempts a ON a.quiz_id=q.id
+                WHERE a.id=? AND a.student_id=? AND q.course_id=? AND q.deleted_at IS NULL FOR UPDATE OF a
                 """).params(id,student,course).query(QuizService::row).optional().orElseThrow(QuizService::missing);
         Stored chosen = quiz(course,current.quiz(),false);
         if (current.submittedAt() == null) {
-            if (!current.deadline().isAfter(Instant.now()) || submit) return view(score(current,chosen),chosen);
+            boolean expired = !current.deadline().isAfter(Instant.now());
+            if (expired || submit) return view(score(current,chosen,expired),chosen);
             if (answer != null) {
                 if (answer.question() >= chosen.questions().size() ||
                         answer.option() >= chosen.questions().get(answer.question()).options().size()) {
@@ -190,16 +214,16 @@ public class QuizService {
             var records = db.sql("""
                     SELECT a.* FROM quiz_attempts a JOIN quizzes q ON q.id=a.quiz_id AND q.deleted_at IS NULL
                     WHERE a.submitted_at IS NULL AND a.deadline<=CURRENT_TIMESTAMP(6)
-                    ORDER BY a.deadline LIMIT 30 FOR UPDATE SKIP LOCKED
+                    ORDER BY a.deadline LIMIT 30 FOR UPDATE OF a SKIP LOCKED
                     """).query(QuizService::row).list();
             for (var row : records) {
                 long course = db.sql("SELECT course_id FROM quizzes WHERE id=?").param(row.quiz()).query(Long.class).single();
-                score(row,quiz(course,row.quiz(),false));
+                score(row,quiz(course,row.quiz(),false),true);
             }
         });
     }
 
-    private Record score(Record row, Stored chosen) {
+    private Record score(Record row, Stored chosen, boolean timedOut) {
         var answers = answers(row.id());
         int score = 0;
         for (int index=0; index<chosen.questions().size(); index++) {
@@ -207,14 +231,15 @@ public class QuizService {
             if (answers.getOrDefault(index,-1) == question.correct()) score += question.points();
         }
         Instant now = Instant.now();
-        db.sql("UPDATE quiz_attempts SET submitted_at=?,score=? WHERE id=? AND submitted_at IS NULL")
-                .params(Timestamp.from(now),score,row.id()).update();
-        return new Record(row.id(),row.quiz(),row.deadline(),now,score);
+        db.sql("UPDATE quiz_attempts SET submitted_at=?,score=?,timed_out=? WHERE id=? AND submitted_at IS NULL")
+                .params(Timestamp.from(now),score,timedOut,row.id()).update();
+        return new Record(row.id(),row.quiz(),row.startedAt(),row.deadline(),now,timedOut,score);
     }
 
     private Attempt view(Record row, Stored chosen) {
         var prompts = chosen.questions().stream().map(question -> new Prompt(question.prompt(),question.options())).toList();
-        return new Attempt(row.id(),row.deadline(),row.submittedAt()!=null,row.score(),total(chosen.questions()),prompts,answers(row.id()));
+        return new Attempt(row.id(),row.startedAt(),row.deadline(),Instant.now(),row.submittedAt()!=null,
+                row.timedOut(),row.score(),total(chosen.questions()),prompts,answers(row.id()));
     }
 
     private static int total(List<Question> questions) {
@@ -238,20 +263,25 @@ public class QuizService {
 
     private static Summary summary(ResultSet row, int index) throws SQLException {
         return new Summary(row.getLong("id"),row.getString("title"),row.getInt("duration_minutes"),row.getInt("max_attempts"),
-                row.getTimestamp("opens_at").toInstant(),row.getTimestamp("closes_at").toInstant(),
+                instant(row,"opens_at"),instant(row,"closes_at"),
                 row.getTimestamp("published_at")!=null,row.getLong("version"));
     }
 
     private static Record row(ResultSet row, int index) throws SQLException {
-        var finished = row.getTimestamp("submitted_at");
-        return new Record(row.getLong("id"),row.getLong("quiz_id"),row.getTimestamp("deadline").toInstant(),
-                finished == null ? null : finished.toInstant(),row.getObject("score",Integer.class));
+        return new Record(row.getLong("id"),row.getLong("quiz_id"),instant(row,"started_at"),
+                instant(row,"deadline"),instant(row,"submitted_at"),row.getBoolean("timed_out"),
+                row.getObject("score",Integer.class));
+    }
+
+    private static Instant instant(ResultSet row, String column) throws SQLException {
+        var value = row.getTimestamp(column);
+        return value == null ? null : value.toInstant();
     }
 
     private static void validate(Draft input) {
-        if (!input.closesAt().isAfter(input.opensAt()) || input.questions().stream()
+        if (input.questions().stream()
                 .anyMatch(question -> question.correct() >= question.options().size())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Check the deadline and correct answer for each question.");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Check the correct answer for each question.");
         }
     }
 

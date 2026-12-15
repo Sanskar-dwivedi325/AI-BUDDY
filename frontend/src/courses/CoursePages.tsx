@@ -6,11 +6,12 @@ import { certificateCriteria, Cover, CourseCards, courseHref, humanStatus, Load,
 import type { Course, Criteria, Person } from './course-ui';
 import { LessonList, LessonRoute, StudentCourseViewer, TeacherVideos } from './LessonPages';
 import { AttendancePage, CourseLive, LectureRecordings, LiveCourses } from './LivePages';
-import { Assessments, QuizEditor, StudentAttempt } from './AssessmentPages';
+import { Assessments, QuizEditor, StudentAttempt, StudentQuiz } from './AssessmentPages';
 import { Certificates, Gradebook, StudentLearning } from './AcademicPages';
-import { CommunityCourses, CommunityReports, CourseAssistant, CourseForum, CourseMessages } from './CommunityPages';
+import { SavedSignatureSettings } from './CertificateSignature';
+import { CommunityCourses, CourseAssistant, CourseForum, CourseMessages } from './CommunityPages';
 import logo from '../assets/ai-buddy-logo-transparent.png';
-import { CourseAnalytics, CoursePeople } from './AnalyticsPages';
+import { AdminReports, CourseAnalytics, CoursePeople, CoursePerson } from './AnalyticsPages';
 import { AccountStatusFilter, ManageAccount, TeacherAssignments, accountStatus } from './AdminAccounts';
 import { TeacherSupport } from './TeacherSupport';
 import { PopularCourses } from './CourseCarousel';
@@ -36,11 +37,15 @@ function List({ endpoint, path, title, profile, pickCourse, pickCertificate }: {
   const archiveView = path === '/admin/courses';
   const archived = archiveView && params.get('archived') === 'true';
   const filters = { q: search, ...(archiveView ? { archived: String(archived) } : {}) };
+  const signatureScope = pickCertificate && (role === 'ADMIN' || role === 'TEACHER')
+    ? role === 'ADMIN' ? 'admin' : 'teacher' : undefined;
   return <>
-    <PageHeading title={title} description={pickCourse ? 'Choose a course to manage teacher assignments.' : undefined}>
+    <PageHeading title={title} description={pickCertificate ? 'Choose a course to review eligibility or view issued certificates.'
+      : pickCourse ? 'Choose a course to manage teacher assignments.' : undefined}>
       {path === '/admin/courses' && <a className="workspace-button" href="/admin/courses/new">Create course</a>}
       {path === '/student/courses' && <a className="button-outline" href="/student/explore">Browse courses</a>}
       {path === '/student/explore' && <a className="button-outline" href="/student/courses">My courses</a>}
+      {signatureScope && <a className="button-outline" href="#saved-signature">Manage saved signature</a>}
     </PageHeading>
     {archiveView && <nav className="workspace-actions" aria-label="Course status">
       <a className="button-outline" aria-current={!archived ? 'page' : undefined} href={path}>Active courses</a>
@@ -61,7 +66,19 @@ function List({ endpoint, path, title, profile, pickCourse, pickCertificate }: {
           : path === '/student/courses' ? <a href="/student/explore">Browse available courses</a>
           : path === '/teacher/courses' ? <p>Courses appear here after an administrator assigns them to you.</p>
           : null}
-      </section> : role === 'ADMIN' && !pickCourse && !pickCertificate
+      </section> : pickCertificate
+        ? <section className="workspace-panel table-scroll">
+          <h2>Courses</h2>
+          <table className="workspace-table">
+            <thead><tr><th scope="col">Course</th><th scope="col">Status</th><th scope="col">Certificates</th></tr></thead>
+            <tbody>{courses.map(course => <tr key={course.id}>
+              <th scope="row">{course.title} <span className="muted">· {course.code}</span></th>
+              <td><Pill>{humanStatus(course.status)}</Pill></td>
+              <td><a className="button-outline" href={`${courseHref(course, role)}/certificates`}>View certificates
+                <span className="visually-hidden"> for {course.title}</span></a></td>
+            </tr>)}</tbody>
+          </table>
+        </section> : role === 'ADMIN' && !pickCourse
         ? <div className="workspace-panel table-scroll"><table className="workspace-table">
           <thead><tr><th scope="col">Code</th><th scope="col">Course</th><th scope="col">Category</th>
             <th scope="col">Enrolled</th><th scope="col">Status</th></tr></thead>
@@ -71,12 +88,12 @@ function List({ endpoint, path, title, profile, pickCourse, pickCertificate }: {
           </tr>)}</tbody>
         </table></div>
         : <CourseCards courses={courses} role={role}
-            link={pickCertificate ? (course) => `${courseHref(course, role)}/certificates`
-              : pickCourse ? (course) => `/admin/courses/${course.id}/teachers` : undefined}
+            link={pickCourse ? (course) => `/admin/courses/${course.id}/teachers` : undefined}
             action={role === 'TEACHER' ? course => <a className="course-card-action" href={`/teacher/courses/${course.id}/live?view=attendance`}>Attendance</a> : undefined} />}
       <Paging previous={before !== '0' ? query(path, filters) : undefined}
         next={courses.length === 24 ? query(path, { ...filters, before: String(courses.at(-1)!.id) }) : undefined} />
     </>}</Load>
+    {signatureScope && <SavedSignatureSettings scope={signatureScope} />}
   </>;
 }
 
@@ -103,10 +120,14 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
   const base = `/${role.toLowerCase()}/courses`;
   if (path === '/student/teachers') return <CoursePeople scope="student" />;
   if (path === '/teacher/students') return <CoursePeople scope="teacher" />;
+  const person = /^\/(student|teacher)\/people\/(\d+)$/.exec(path);
+  if (person && person[1] === role.toLowerCase() && role !== 'ADMIN') {
+    return <CoursePerson scope={role === 'STUDENT' ? 'student' : 'teacher'} id={person[2]} />;
+  }
+  if (path === '/admin/reports' && role === 'ADMIN') return <AdminReports />;
   if (path === '/teacher/support' || path === '/admin/support') return <TeacherSupport admin={role === 'ADMIN'} />;
   const analysis = /^\/(teacher|admin)\/courses\/(\d+)\/analytics$/.exec(path);
   if (analysis && role !== 'STUDENT') return <CourseAnalytics scope={role === 'ADMIN' ? 'admin' : 'teacher'} course={analysis[2]} />;
-  if (path === '/admin/community/reports') return <CommunityReports />;
   const coursePicker = /^\/(student|teacher)\/(messages|discussions|assistant)$/.exec(path);
   if (coursePicker && (coursePicker[2] !== 'assistant' || role === 'STUDENT')) {
     return <CommunityCourses scope={role === 'TEACHER' ? 'teacher' : 'student'}
@@ -130,6 +151,8 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
   if (assessment) return <Assessments course={assessment[2]} scope={role.toLowerCase() as 'student' | 'teacher' | 'admin'} />;
   const quiz = /^\/(teacher|admin)\/courses\/(\d+)\/quizzes\/(\d+|new)$/.exec(path);
   if (quiz) return <QuizEditor course={quiz[2]} id={quiz[3]} scope={role === 'ADMIN' ? 'admin' : 'teacher'} />;
+  const studentQuiz = /^\/student\/courses\/(\d+)\/quizzes\/(\d+)$/.exec(path);
+  if (studentQuiz) return <StudentQuiz course={studentQuiz[1]} id={studentQuiz[2]} />;
   const attempt = /^\/student\/courses\/(\d+)\/attempts\/(\d+)$/.exec(path);
   if (attempt) return <StudentAttempt course={attempt[1]} id={attempt[2]} />;
   const scope = role === 'TEACHER' ? 'teacher' : role === 'STUDENT' ? 'student' : 'admin';
@@ -182,7 +205,8 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
     {({ profile: person, enrollments }) => <>
       <PageHeading title={person.name} description={person.email ?? undefined} />
       <ManageAccount person={person} directory="/admin/students" />
-      <h2>Course enrollments</h2><EnrollmentTable items={enrollments} showLearning />
+      <h2>Course enrollments</h2><p className="muted">{person.courseCount} active course enrollments</p>
+      <EnrollmentTable items={enrollments} showLearning />
     </>}
   </Load>;
   if (/^\/admin\/teachers\/\d+$/.test(path)) return <Load<Person> endpoint={path}>{(person) => <>
@@ -190,7 +214,7 @@ export function CourseRoute({ path, profile }: { path: string; profile: Profile 
       <a className="button-outline" href="#course-assignments">Manage course assignments</a>
     </PageHeading>
     <ManageAccount person={person} directory="/admin/teachers" />
-    <TeacherAssignments id={person.id} />
+    <TeacherAssignments id={person.id} count={person.courseCount} />
   </>}</Load>;
 
   const learning = /^\/(teacher|admin)\/courses\/(\d+)\/students\/(\d+)\/learning$/.exec(path);
@@ -222,6 +246,8 @@ function Detail({ course, role }: { course: Course; role?: Role }) {
         href={`/${role.toLowerCase()}/courses/${course.id}/analytics`}>Course analysis</a>}
       {role && <a className="button-outline"
         href={`/${role.toLowerCase()}/courses/${course.id}/certificates`}>Certificates</a>}
+      {role && course.hasCurriculum && <a className="button-outline"
+        href={`/api/v1/${role.toLowerCase()}/courses/${course.id}/curriculum`}>Download curriculum (PDF)</a>}
       {!role && course.enrolled && <a className="workspace-button" href={courseHref(course, 'STUDENT')}>Open course</a>}
       {!role && !course.enrolled && course.enrollmentOpen && <a className="workspace-button" href={`/student/courses/${course.id}/enroll`}>Enroll now</a>}
     </PageHeading>
@@ -312,14 +338,19 @@ function CourseForm({ course }: { course?: Course }) {
         const thumbnail = fields.get('thumbnail');
         const hasThumbnail = thumbnail instanceof File && thumbnail.size > 0;
         const removeThumbnail = fields.has('removeThumbnail');
+        const curriculum = fields.get('curriculum');
+        const hasCurriculum = curriculum instanceof File && curriculum.size > 0;
+        const removeCurriculum = fields.has('removeCurriculum');
         const endpoint = course ? `/admin/courses/${course.id}` : '/admin/courses';
         const payload = course ? { course: input, version: course.version } : input;
         let saved: Course;
-        if (hasThumbnail || removeThumbnail) {
+        if (hasThumbnail || removeThumbnail || hasCurriculum || removeCurriculum) {
           const upload = new FormData();
           upload.set(course ? 'edit' : 'course', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
           if (hasThumbnail) upload.set('thumbnail', thumbnail);
           if (removeThumbnail) upload.set('removeThumbnail', 'true');
+          if (hasCurriculum) upload.set('curriculum', curriculum);
+          if (removeCurriculum) upload.set('removeCurriculum', 'true');
           saved = course ? await putForm<Course>(endpoint, upload) : await postForm<Course>(endpoint, upload);
         } else {
           saved = course ? await put<Course>(endpoint, payload) : await post<Course>(endpoint, payload);
@@ -342,6 +373,9 @@ function CourseForm({ course }: { course?: Course }) {
         <label>Upload thumbnail (JPEG or PNG, up to 2 MB)<input name="thumbnail" type="file" accept="image/jpeg,image/png" /></label>
         {course?.customThumbnail && <label className="checkbox"><input type="checkbox" name="removeThumbnail" />
           Remove current thumbnail and use the cover illustration</label>}
+        <label>Course curriculum (optional PDF, up to 2 MB)<input name="curriculum" type="file" accept=".pdf,application/pdf" /></label>
+        {course?.hasCurriculum && <label className="checkbox"><input type="checkbox" name="removeCurriculum" />
+          Remove current curriculum</label>}
         <label>Description<textarea name="description" defaultValue={course?.description} rows={5} maxLength={4000} required /></label>
         <label className="checkbox"><input type="checkbox" name="enrollmentOpen" defaultChecked={course?.enrollmentOpen ?? true} />
           Allow free enrollment when published</label>
@@ -429,7 +463,7 @@ function Students() {
 
 function PeopleSearch({ path, admin }: { path: string; admin?: boolean }) {
   return <form className="catalog-filter" action={path} role="search">
-    <label>Search by student name, email, or ID<input name="q" type="search" maxLength={160} defaultValue={search} /></label>
+      <label>Search by student name or email<input name="q" type="search" maxLength={160} defaultValue={search} /></label>
     {admin && <AccountStatusFilter />}
     <button type="submit">Search</button>
     {search && <a href={admin && accountStatus ? query(path, { status: accountStatus }) : path}>Clear search</a>}

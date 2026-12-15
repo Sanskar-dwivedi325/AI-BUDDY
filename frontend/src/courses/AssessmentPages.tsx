@@ -5,17 +5,17 @@ import { Load, PageHeading, Pill } from './course-ui';
 import type { Course } from './course-ui';
 import { CourseProgressCharts } from './ProgressCharts';
 
-type Quiz = { id: number; title: string; durationMinutes: number; maxAttempts: number; opensAt: string;
-  closesAt: string; published: boolean; version: number };
+type Quiz = { id: number; title: string; durationMinutes: number; maxAttempts: number; published: boolean; version: number };
 type Question = { prompt: string; options: string[]; correct: number; points: number };
 type QuizEditorData = { quiz: Quiz; questions: Question[] };
-type Attempt = { id: number; deadline: string; submitted: boolean; score: number | null; total: number;
+type Attempt = { id: number; deadline: string; serverTime: string; submitted: boolean; timedOut: boolean; score: number | null; total: number;
   questions: { prompt: string; options: string[] }[]; answers: Record<number, number> };
-type Assignment = { id: number; title: string; instructions: string; dueAt: string; maxMarks: number;
-  allowResubmission: boolean; published: boolean; kind: 'ASSIGNMENT' | 'QUIZ'; formUrl: string | null; hasAttachment: boolean };
+type Assignment = { id: number; title: string; instructions: string; dueAt: string | null; maxMarks: number;
+  allowResubmission: boolean; published: boolean; kind: 'ASSIGNMENT' | 'QUIZ'; formUrl: string | null;
+  hasAttachment: boolean; durationMinutes?: number | null };
 type Submission = { id: number; studentId: number; studentName: string | null; studentEmail: string | null;
   number: number; submittedAt: string;
-  marks: number | null; feedback: string | null; released: boolean; hasFile: boolean };
+  marks: number | null; feedback: string | null; released: boolean; hasFile: boolean; timedOut?: boolean };
 type Scope = 'student' | 'teacher' | 'admin';
 
 function date(fields: FormData, key: string): string {
@@ -24,7 +24,7 @@ function date(fields: FormData, key: string): string {
   return value.toISOString();
 }
 
-function localInput(value?: string): string | undefined {
+function localInput(value?: string | null): string | undefined {
   if (!value) return undefined;
   const timestamp = new Date(value);
   return new Date(timestamp.getTime() - timestamp.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -61,13 +61,10 @@ function AssessmentSections({ base, scope, items, readOnly = false }: {
       {canAuthor && <ManualDraft base={base} kind="QUIZ" />}
       <Load<Quiz[]> endpoint={`${base}/quizzes`}>{(quizzes) => !quizzes.length ? (!manualQuizzes.length && <p>No quizzes yet.</p>)
         : <ul>{quizzes.map((item) => <li key={item.id}>
-          <strong>{item.title}</strong> · {item.durationMinutes} min · closes {new Date(item.closesAt).toLocaleString()}
+          <strong>{item.title}</strong> · {item.durationMinutes} min
           {scope !== 'student' ? <> · <Pill>{item.published ? 'Published' : 'Draft'}</Pill>{' '}
             <a href={`${base}/quizzes/${item.id}`}>{item.published ? 'View quiz' : 'Edit quiz'}</a></>
-            : scope === 'student' && <AuthForm label="Start or resume quiz" onSubmit={async () => {
-              const attempt = await post<Attempt>(`${base}/quizzes/${item.id}/attempts`);
-              location.assign(`${base}/attempts/${attempt.id}`);
-            }} />}
+            : <> · <a href={`${base}/quizzes/${item.id}`}>Open quiz</a></>}
         </li>)}</ul>}</Load>
       {manualQuizzes.map(item => <AssignmentCard key={item.id} item={item} endpoint={`${base}/assignments/${item.id}`} scope={scope} readOnly={readOnly} />)}
     </section>
@@ -87,7 +84,9 @@ function ManualDraft({ base, kind, item }: { base: string; kind: Assignment['kin
   return <details><summary>{item ? `Edit ${label}` : kind === 'QUIZ' ? 'Upload quiz or use Google Forms' : 'Create assignment'}</summary>
         <AuthForm label={item ? 'Save changes' : `Save ${label} draft`} onSubmit={async (fields) => {
           const input = { title: fields.get('title'), instructions: fields.get('instructions'), kind,
-            dueAt: date(fields, 'due'), maxMarks: Number(fields.get('marks')), allowResubmission: fields.has('resubmit'),
+            dueAt: kind === 'ASSIGNMENT' ? date(fields, 'due') : null,
+            durationMinutes: kind === 'QUIZ' ? Number(fields.get('duration')) : null,
+            maxMarks: Number(fields.get('marks')), allowResubmission: fields.has('resubmit'),
             formUrl: forms ? fields.get('formUrl') : null };
           const file = fields.get('file');
           if (file instanceof File && file.name) {
@@ -103,14 +102,18 @@ function ManualDraft({ base, kind, item }: { base: string; kind: Assignment['kin
         }}>
           <label>Title<input name="title" maxLength={160} defaultValue={item?.title} required /></label>
           <label>Instructions<textarea name="instructions" maxLength={8000} defaultValue={item?.instructions} required /></label>
-          <label>Deadline (local time)<input type="datetime-local" name="due" defaultValue={localInput(item?.dueAt)} required /></label>
+          {kind === 'ASSIGNMENT'
+            ? <label>Deadline (local time)<input type="datetime-local" name="due" defaultValue={localInput(item?.dueAt)} required /></label>
+            : <label>Duration (minutes)<input name="duration" type="number" min={1} max={180}
+              defaultValue={item?.durationMinutes ?? 30} required /></label>}
           <label>Maximum marks<input name="marks" type="number" min={1} max={1000} defaultValue={item?.maxMarks ?? 100} required /></label>
           <label>Submission method<select value={forms ? 'forms' : 'pdf'} onChange={event => setForms(event.target.value === 'forms')}>
             <option value="pdf">Upload a PDF response</option><option value="forms">Google Forms</option>
           </select></label>
           {forms && <label>Google Forms responder link<input name="formUrl" type="url" maxLength={2048} defaultValue={item?.formUrl ?? ''} required /></label>}
           <label>Question or instruction PDF (optional, up to 2 MiB)<input type="file" name="file" accept=".pdf" /></label>
-          <label className="checkbox"><input name="resubmit" type="checkbox" defaultChecked={item?.allowResubmission} />Allow resubmission before the deadline</label>
+          <label className="checkbox"><input name="resubmit" type="checkbox" defaultChecked={item?.allowResubmission} />
+            {kind === 'QUIZ' ? 'Allow another timed attempt' : 'Allow resubmission before the deadline'}</label>
         </AuthForm>
       </details>;
 }
@@ -152,15 +155,13 @@ function QuizFields({ path, data, admin, readOnly }: {
           <p>Correct answer: {question.options[question.correct]} · {question.points} points</p></li>)}</ol></> :
         <AuthForm label="Save draft" onSubmit={async (fields) => {
           const input = { title: fields.get('title'), durationMinutes: Number(fields.get('duration')),
-            maxAttempts: Number(fields.get('attempts')), opensAt: date(fields, 'opens'), closesAt: date(fields, 'closes'),
+            maxAttempts: Number(fields.get('attempts')),
             questions };
           const saved = quiz ? await put<Quiz>(`${base}/${quiz.id}`, { version: quiz.version, quiz: input })
             : await post<Quiz>(base, input);
           location.assign(`${base}/${saved.id}`);
         }}>
           <label>Title<input name="title" defaultValue={quiz?.title} maxLength={160} required /></label>
-          <label>Opens (local time)<input name="opens" type="datetime-local" defaultValue={localInput(quiz?.opensAt)} required /></label>
-          <label>Closes (local time)<input name="closes" type="datetime-local" defaultValue={localInput(quiz?.closesAt)} required /></label>
           <label>Duration in minutes<input name="duration" type="number" min={1} max={180}
             defaultValue={quiz?.durationMinutes ?? 20} required /></label>
           <label>Allowed attempts<input name="attempts" type="number" min={1} max={5}
@@ -187,6 +188,13 @@ function QuizFields({ path, data, admin, readOnly }: {
           {questions.length < 50 && <button type="button" onClick={() =>
             setQuestions((items) => [...items, { prompt: '', options: ['', ''], correct: 0, points: 1 }])}>Add question</button>}
         </AuthForm>}
+      {!readOnly && quiz?.published && <AuthForm label="Save quiz duration" onSubmit={async fields => {
+        await put(`${base}/${quiz.id}/duration`, { version: quiz.version, durationMinutes: Number(fields.get('duration')) });
+        location.reload();
+      }}>
+        <label>Duration for new attempts (minutes)<input name="duration" type="number" min={1} max={180}
+          required defaultValue={quiz.durationMinutes} /></label>
+      </AuthForm>}
       {admin && !readOnly && quiz?.published && <AuthForm label="Save quiz title" onSubmit={async fields => {
         await put(`${base}/${quiz.id}/title`, { title: fields.get('title') });
         location.reload();
@@ -205,22 +213,82 @@ function QuizFields({ path, data, admin, readOnly }: {
   </>;
 }
 
+type QuizStartDetails = { quiz: Quiz; latestAttempt: number | null; inProgress: boolean; attemptsUsed: number };
+
+export function StudentQuiz({ course, id }: { course: string; id: string }) {
+  const base = `/student/courses/${course}`;
+  const endpoint = `${base}/quizzes/${id}`;
+  return <Load<QuizStartDetails> endpoint={endpoint}>{({ quiz, latestAttempt, inProgress, attemptsUsed }) => <>
+    <PageHeading title={quiz.title}><a href={`${base}/assessments#quizzes`}>Back to quizzes</a></PageHeading>
+    <section className="workspace-panel edit-panel">
+      <h2>Time limit: {quiz.durationMinutes} {quiz.durationMinutes === 1 ? 'minute' : 'minutes'}</h2>
+      <p>The timer begins when you select Start quiz. Saved answers are submitted automatically when time runs out.</p>
+      {latestAttempt && <p><a href={`${base}/attempts/${latestAttempt}`}>
+        {inProgress ? 'Resume quiz' : 'View latest result'}</a></p>}
+      {!inProgress && attemptsUsed < quiz.maxAttempts && <AuthForm label="Start quiz" onSubmit={async () => {
+        const attempt = await post<Attempt>(`${endpoint}/attempts`);
+        location.assign(`${base}/attempts/${attempt.id}`);
+      }} />}
+      {!inProgress && attemptsUsed >= quiz.maxAttempts && <p>No attempts remain.</p>}
+    </section>
+  </>}</Load>;
+}
+
 export function StudentAttempt({ course, id }: { course: string; id: string }) {
   const endpoint = `/student/courses/${course}/attempts/${id}`;
   return <Load<Attempt> endpoint={endpoint}>{(item) => <AttemptForm initial={item} endpoint={endpoint} course={course} />}</Load>;
 }
 
+function quizEnd(attempt: { deadline: string | null; serverTime: string }) {
+  return attempt.deadline ? performance.now() + Date.parse(attempt.deadline) - Date.parse(attempt.serverTime) : null;
+}
+
+function useQuizCountdown(end: number | null, submitted: boolean) {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (submitted || end === null) return;
+    const timer = setInterval(() => setNow(performance.now()), 250);
+    return () => clearInterval(timer);
+  }, [end, submitted]);
+  return end === null ? 0 : Math.max(0, Math.ceil((end - now) / 1000));
+}
+
 function AttemptForm({ initial, endpoint, course }: { initial: Attempt; endpoint: string; course: string }) {
   const [item, setItem] = useState(initial);
-  const [now, setNow] = useState(Date.now);
+  const [end, setEnd] = useState(() => quizEnd(initial));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const seconds = useQuizCountdown(end, item.submitted);
+  const expired = seconds === 0;
   useEffect(() => {
-    if (item.submitted) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [item.submitted]);
-  const seconds = Math.max(0, Math.ceil((Date.parse(item.deadline) - now) / 1000));
+    if (item.submitted || saving) return;
+    let current = true;
+    let syncing = false;
+    async function sync() {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const latest = await get<Attempt>(endpoint);
+        if (!current) return;
+        setItem(latest);
+        setEnd(quizEnd(latest));
+      } catch {
+        if (current) setMessage('Connection lost. Reconnecting does not reset the timer.');
+      } finally {
+        syncing = false;
+      }
+    }
+    const timer = setInterval(() => void sync(), expired ? 2_000 : 15_000);
+    window.addEventListener('online', sync);
+    window.addEventListener('focus', sync);
+    if (expired) void sync();
+    return () => {
+      current = false;
+      clearInterval(timer);
+      window.removeEventListener('online', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, [item.submitted, saving, endpoint, expired]);
   async function save(question: number, option: number) {
     if (saving || item.submitted || seconds === 0) return;
     setSaving(true);
@@ -238,9 +306,12 @@ function AttemptForm({ initial, endpoint, course }: { initial: Attempt; endpoint
       <a href={`/student/courses/${course}/assessments`}>Back to assessments</a>
     </PageHeading>
     <section className="workspace-panel edit-panel">
-      {item.submitted ? <p role="status">Score: {item.score} / {item.total}</p> : <>
+      {item.submitted ? <div role="status">
+        {item.timedOut && <p>Time expired. Your saved answers were submitted automatically.</p>}
+        <p>Score: {item.score} / {item.total}</p>
+      </div> : <>
         <p>{seconds ? `Time remaining: ${Math.floor(seconds / 60)}m ${seconds % 60}s`
-          : 'Time is up. Get your result below.'}</p>
+          : 'Time is up. Retrieving your result…'}</p>
         {item.questions.map((question, index) => <fieldset key={index} disabled={saving || seconds === 0}>
           <legend>{index + 1}. {question.prompt}</legend>
           {question.options.map((option, slot) => <label className="checkbox" key={slot}>
@@ -263,10 +334,12 @@ function AssignmentCard({ item, endpoint, scope, readOnly }: {
 }) {
   const teacher = scope === 'teacher';
   const admin = scope === 'admin' && !readOnly;
+  const timed = scope === 'student' && !!item.durationMinutes;
   return <article className="workspace-panel">
-    <h3>{item.title}</h3><p className="course-description">{item.instructions}</p>
-    <p>Due {new Date(item.dueAt).toLocaleString()} · {item.maxMarks} marks</p>
-    {item.hasAttachment && <PdfDownload endpoint={`${endpoint}/attachment`} label="Download question or instruction PDF" />}
+    <h3>{item.title}</h3>{item.instructions && <p className="course-description">{item.instructions}</p>}
+    <p>{item.durationMinutes ? `Time limit: ${item.durationMinutes} min · `
+      : item.dueAt ? `Due ${new Date(item.dueAt).toLocaleString()} · ` : ''}{item.maxMarks} marks</p>
+    {!timed && item.hasAttachment && <PdfDownload endpoint={`${endpoint}/attachment`} label="Download question or instruction PDF" />}
     {item.formUrl && <p><a className="button-outline" href={item.formUrl} target="_blank" rel="noreferrer">Open Google Form</a></p>}
     {admin && <>
       <ManualDraft base={endpoint.split('/assignments/')[0]} kind={item.kind} item={item} />
@@ -276,19 +349,19 @@ function AssignmentCard({ item, endpoint, scope, readOnly }: {
         location.reload();
       }} />
     </>}
+    {teacher && item.kind === 'QUIZ' && <AuthForm label="Save quiz duration" onSubmit={async fields => {
+      await put(`${endpoint}/duration`, { durationMinutes: Number(fields.get('duration')) });
+      location.reload();
+    }}>
+      <label>Duration for new attempts (minutes)<input name="duration" type="number" min={1} max={180}
+        required defaultValue={item.durationMinutes ?? 30} /></label>
+    </AuthForm>}
     {!item.published && (teacher || admin) ? <AuthForm label={item.kind === 'QUIZ' ? 'Publish quiz' : 'Publish assignment'} onSubmit={async () => {
       await post(`${endpoint}/publish`);
       location.reload();
     }} /> : scope !== 'admin' && <>
-      {scope === 'student' && (item.formUrl ? <AuthForm label="Confirm Google Form submission" onSubmit={async () => {
-        await post(`${endpoint}/confirm-form`);
-        location.reload();
-      }}><p>Submit your answers in Google Forms first. Your teacher will verify the response before grading.</p>
-        <label className="checkbox"><input type="checkbox" required />I submitted my response in Google Forms</label>
-      </AuthForm> : <AuthForm label="Submit PDF" onSubmit={async (fields) => {
-        await postForm(`${endpoint}/submissions`, fields);
-        location.reload();
-      }}><label>PDF file (up to 2 MiB)<input type="file" name="file" accept=".pdf" required /></label></AuthForm>)}
+      {scope === 'student' && (timed ? <TimedManualQuiz item={item} endpoint={endpoint} />
+        : <ManualAnswerForm endpoint={endpoint} form={!!item.formUrl} />)}
       <details><summary>{teacher ? 'Review submissions' : 'My submissions and feedback'}</summary>
         <Load<Submission[]> endpoint={`${endpoint}/submissions`}>{(rows) => !rows.length ? <p>No submissions.</p>
           : rows.map((row) => <SubmissionRow key={row.id} row={row} endpoint={`${endpoint}/submissions/${row.id}`}
@@ -296,6 +369,94 @@ function AssignmentCard({ item, endpoint, scope, readOnly }: {
       </details>
     </>}
   </article>;
+}
+
+type ManualAttempt = { deadline: string | null; serverTime: string; submitted: boolean; timedOut: boolean;
+  canStart: boolean; formUrl: string | null; instructions: string | null };
+
+function TimedManualQuiz({ item, endpoint }: { item: Assignment; endpoint: string }) {
+  const [opened, setOpened] = useState(false);
+  return <details onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary>Open timed quiz</summary>
+    {opened && <Load<ManualAttempt> endpoint={`${endpoint}/quiz-attempt`}>{attempt =>
+      <ManualAttemptForm initial={attempt} item={item} endpoint={endpoint} />}</Load>}
+  </details>;
+}
+
+function ManualAttemptForm({ initial, item, endpoint }: { initial: ManualAttempt; item: Assignment; endpoint: string }) {
+  const path = `${endpoint}/quiz-attempt`;
+  const [attempt, setAttempt] = useState(initial);
+  const [end, setEnd] = useState(() => quizEnd(initial));
+  const [offline, setOffline] = useState(false);
+  const running = !!attempt.deadline && !attempt.submitted;
+  const seconds = useQuizCountdown(end, !running);
+  const expired = seconds === 0;
+  useEffect(() => {
+    if (!running) return;
+    let current = true;
+    let syncing = false;
+    async function sync() {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const data = await get<ManualAttempt>(path);
+        if (current) {
+          setAttempt(data);
+          setEnd(quizEnd(data));
+          setOffline(false);
+        }
+      } catch {
+        if (current) setOffline(true);
+      } finally {
+        syncing = false;
+      }
+    }
+    if (expired) void sync();
+    const timer = window.setInterval(sync, expired ? 2_000 : 15_000);
+    window.addEventListener('online', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      window.removeEventListener('online', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, [running, expired, path]);
+
+  return <>
+    {attempt.submitted && <p role="status">{attempt.timedOut ? 'Time expired. Your attempt was closed automatically.'
+      : 'Your quiz was submitted.'}</p>}
+    {attempt.canStart && <AuthForm label="Start quiz" onSubmit={async () => {
+      const latest = await post<ManualAttempt>(path);
+      setAttempt(latest);
+      setEnd(quizEnd(latest));
+    }}>
+      <p>You have {item.durationMinutes} {item.durationMinutes === 1 ? 'minute' : 'minutes'} once you select Start quiz.
+        Submit your work in AI Buddy before the timer expires.</p>
+    </AuthForm>}
+    {running && <>
+      <p>{expired ? 'Time is up. Retrieving your result…' : `Time remaining: ${Math.floor(seconds / 60)}m ${seconds % 60}s`}</p>
+      {offline && <p role="status">Connection lost. Reconnecting does not reset the timer.</p>}
+      {!expired && <>
+        {attempt.instructions && <p className="course-description">{attempt.instructions}</p>}
+        {item.hasAttachment && <PdfDownload endpoint={`${endpoint}/attachment`} label="Download question or instruction PDF" />}
+        {attempt.formUrl && <p><a className="button-outline" href={attempt.formUrl} target="_blank" rel="noreferrer">Open Google Form</a></p>}
+        <ManualAnswerForm endpoint={endpoint} form={!!attempt.formUrl} />
+      </>}
+    </>}
+  </>;
+}
+
+function ManualAnswerForm({ endpoint, form }: { endpoint: string; form: boolean }) {
+  return form ? <AuthForm label="Confirm Google Form submission" onSubmit={async () => {
+    await post(`${endpoint}/confirm-form`);
+    location.reload();
+  }}><p>Submit your answers in Google Forms first. Your teacher will verify the response before grading.</p>
+    <label className="checkbox"><input type="checkbox" required />I submitted my response in Google Forms</label>
+  </AuthForm> : <AuthForm label="Submit PDF" onSubmit={async fields => {
+    await postForm(`${endpoint}/submissions`, fields);
+    location.reload();
+  }}><label>PDF file (up to 2 MiB)<input type="file" name="file" accept=".pdf" required /></label></AuthForm>;
 }
 
 function PdfDownload({ endpoint, label }: { endpoint: string; label: string }) {
@@ -312,11 +473,12 @@ function SubmissionRow({ row, endpoint, teacher, maxMarks }: {
   row: Submission; endpoint: string; teacher: boolean; maxMarks: number;
 }) {
   return <section className="workspace-panel edit-panel">
-    <h4>{teacher ? `${row.studentName ?? `Student ${row.studentId}`} · ` : ''}Version {row.number}</h4>
+        <h4>{teacher ? `${row.studentName ?? 'Student'} · ` : ''}Version {row.number}</h4>
     {teacher && row.studentEmail && <p>{row.studentEmail}</p>}
     <p>{row.released ? `Released: ${row.marks} / ${maxMarks}` : 'Feedback not released'}</p>
     {row.released && row.feedback && <p>{row.feedback}</p>}
-    {row.hasFile ? <PdfDownload label="Request download" endpoint={`${endpoint}/download`} />
+    {row.timedOut ? <p>Time expired before a response was submitted.</p>
+      : row.hasFile ? <PdfDownload label="Request download" endpoint={`${endpoint}/download`} />
       : <p>Google Forms submission reported by the student.{teacher && ' Verify the response in Forms before grading.'}</p>}
     {teacher && !row.released && <>
       <AuthForm label="Save grade draft" onSubmit={async (fields) => {

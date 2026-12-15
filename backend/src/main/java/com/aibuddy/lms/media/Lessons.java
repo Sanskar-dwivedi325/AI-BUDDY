@@ -227,9 +227,9 @@ public class Lessons {
             long lecture = db.sql("SELECT lecture_id FROM live_recordings WHERE lesson_id=?")
                     .param(id).query(Long.class).single();
             notifications.students(course, "RECORDING_PUBLISHED", "New lecture recording", published.title(),
-                    "/live/" + lecture + "/recordings");
+                    "/live/" + lecture + "/recordings","recording:" + id);
         } else {
-            notifications.students(course, "LESSON_PUBLISHED", "New lesson", published.title(), "/lessons/" + id);
+            notifications.students(course, "LESSON_PUBLISHED", "New lesson", published.title(), "/lessons/" + id,"lesson:" + id);
         }
         return published;
     }

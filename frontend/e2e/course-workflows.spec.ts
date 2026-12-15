@@ -63,7 +63,7 @@ test('attendance cards open the lecture, and manual marks go to the existing rev
   await page.goto('/teacher/attendance');
   await page.getByRole('link', { name: /Network lecture/ }).click({ position: { x: 10, y: 10 } });
   await expect(page.getByRole('heading', { name: 'Published attendance' })).toBeVisible();
-  await page.getByLabel('Mark for Example Student (17)').selectOption('PRESENT');
+  await page.getByRole('combobox', { name: /^Mark for Example Student/ }).selectOption('PRESENT');
   await page.getByRole('button', { name: 'Review selected marks' }).click();
   await expect(page.getByRole('heading', { name: 'Review attendance changes' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Publish attendance' })).toBeVisible();

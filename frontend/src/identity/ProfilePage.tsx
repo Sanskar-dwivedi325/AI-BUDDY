@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Load, PageHeading } from '../courses/course-ui';
 import { initials } from '../courses/WorkspaceShell';
 import { AuthForm } from './AuthForm';
+import { normalizeProfileContact, ProfileContactFields } from './ProfileContactFields';
 import { postForm, profilePhotoUrl } from './api';
 import type { Profile } from './api';
 
@@ -41,6 +42,7 @@ function ProfileEditor({ profile, details, onSaved }: {
       <span className="muted profile-role">{profile.role.toLowerCase()}</span>
     </div>
     <AuthForm label="Save profile" onSubmit={async fields => {
+      normalizeProfileContact(fields, saved.phone);
       const updated = await postForm<ContactProfile>('/auth/profile', fields);
       setSaved(updated);
       onSaved(updated.name, updated.hasPhoto);
@@ -49,9 +51,7 @@ function ProfileEditor({ profile, details, onSaved }: {
       return 'Profile saved.';
     }}>
       <label>Full name<input name="name" autoComplete="name" maxLength={120} defaultValue={saved.name} required /></label>
-      <label>Phone number<input name="phone" type="tel" autoComplete="tel" maxLength={32} defaultValue={saved.phone ?? ''} /></label>
-      <label>Contact email<input name="contactEmail" type="email" autoComplete="email" maxLength={254}
-        defaultValue={saved.contactEmail ?? ''} /></label>
+      <ProfileContactFields key={saved.phone} phone={saved.phone} email={saved.contactEmail} />
       <label>Verified sign-in email<input type="email" value={saved.email} aria-describedby="profile-email-help" readOnly /></label>
       <p id="profile-email-help" className="muted profile-field-help">Contact email is separate from sign-in and password recovery.</p>
       <label>Profile photo<input ref={file} type="file" name="photo" accept="image/png,image/jpeg"

@@ -4,7 +4,6 @@ import { IdentityLayout } from '../identity/IdentityPages';
 import { ApiError, get, post, postForm } from '../identity/api';
 import { certificateCriteria, humanStatus, Load, PageHeading, Paging, Pill } from './course-ui';
 import { CertificateSignature, signatureImage } from './CertificateSignature';
-import certificateArtwork from '../assets/certificate-preview.png';
 
 type Certificate = { id: string; courseTitle: string; issuedAt: string; revoked: boolean; replacesId?: string | null };
 type Result = { completed: number; total: number; required: number | null };
@@ -24,24 +23,27 @@ type Points = { studentId: number; studentName: string; assignmentMarks: number;
   liveAttendancePercent: number | null; videoCompletionPercent: number | null };
 
 export function PublicCertificate() {
-  const [result, setResult] = useState<Certificate>();
-  return <IdentityLayout title="Verify a certificate" intro="Check the certificate ID shown on the PDF." centered>
-    <img className="certificate-art" src={certificateArtwork} alt="" width={750} height={500} />
-    <AuthForm label="Verify certificate" onSubmit={async (fields) => {
-      setResult(undefined);
-      try {
-        const certificate = await get<Certificate>(`/certificates/verify?id=${encodeURIComponent(String(fields.get('id')).trim())}`);
-        if (certificate.revoked) throw new ApiError(404);
-        setResult(certificate);
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) {
-          throw new ApiError(404, 'Certificate could not be verified. The ID is invalid or revoked.');
-        }
-        throw error;
-      }
-    }}><label>Certificate ID<input name="id" required maxLength={36} /></label></AuthForm>
-    {result && <p role="status">{result.courseTitle} · Valid ·
-      {' '}issued {new Date(result.issuedAt).toLocaleDateString()}</p>}
+  const id = new URLSearchParams(location.search).get('id') ?? '';
+  const validLink = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
+  const [result, setResult] = useState<Certificate | 'invalid' | 'unavailable'>();
+  useEffect(() => {
+    if (!validLink) return;
+    let active = true;
+    void get<Certificate>(`/certificates/verify?id=${encodeURIComponent(id)}`).then(certificate => {
+      if (active) setResult(certificate.revoked ? 'invalid' : certificate);
+    }).catch((error: unknown) => {
+      if (active) setResult(error instanceof ApiError && [400, 404].includes(error.status) ? 'invalid' : 'unavailable');
+    });
+    return () => { active = false; };
+  }, [id, validLink]);
+  return <IdentityLayout title="Certificate verification" intro="Scan or open the QR code on an AI Buddy certificate to verify it automatically." centered>
+    {!id ? <p>Open the QR code printed on your certificate.</p>
+      : !validLink || result === 'invalid' ? <p role="alert">This certificate is invalid or has been revoked.</p>
+      : result === 'unavailable' ? <p role="alert">Verification is temporarily unavailable. Open the QR code again to retry.</p>
+      : !result ? <p role="status">Checking certificate…</p>
+      : <div role="status"><Pill tone="positive">Valid certificate</Pill>
+        <h2>{result.courseTitle}</h2><p>Issued {new Date(result.issuedAt).toLocaleDateString()}</p>
+      </div>}
   </IdentityLayout>;
 }
 
@@ -78,24 +80,36 @@ function gradePercent(value: number | null) {
 export function Certificates({ scope, course }: { scope: 'admin' | 'student' | 'teacher'; course: string }) {
   const path = `/${scope}/courses/${course}`;
   const endpoint = `${path}/certificates`;
-  return <>
-    <PageHeading title="Course certificates"><a href={path}>Back to course</a></PageHeading>
+  return <div className="certificate-workspace">
+    <PageHeading title="Course certificates" description={scope === 'student'
+      ? 'Review completion requirements and access your issued certificates.'
+      : 'Review student eligibility and manage signed certificates.'}><a href={path}>Back to course</a>
+      {scope !== 'student' && <a className="button-outline" href={`/${scope}/certificates#saved-signature`}>Manage saved signature</a>}
+    </PageHeading>
     {scope === 'student' ? <Load<Eligibility> endpoint={`${endpoint}/status`} refreshMs={20_000}>
       {result => <section className="workspace-panel"><h2>Certificate eligibility</h2>
         <p><Pill>{statuses[result.status]}</Pill></p><CriteriaResults result={result} />
       </section>}
     </Load> : <CertificateRoster course={course} endpoint={endpoint} admin={scope === 'admin'} />}
-    {scope !== 'teacher' && <section className="workspace-panel">
-      <h2>{scope === 'admin' ? 'Issued certificates' : 'My certificates'}</h2>
-      <Load<Certificate[]> endpoint={endpoint}>{(items) => !items.length ? <p>No certificates issued.</p>
-        : <ul>{items.map((item) => <CertificateRow key={item.id} item={item} endpoint={endpoint} admin={scope === 'admin'} />)}</ul>}</Load>
-    </section>}
-  </>;
+    <section className="workspace-panel">
+      <h2>{scope === 'student' ? 'My certificates' : 'Issued certificates'}</h2>
+      <Load<Certificate[]> endpoint={endpoint}>{(items) => !items.length ? <p className="muted">No certificates issued.</p>
+        : <ul className="certificate-records">{items.map((item) => <CertificateRow key={item.id} item={item} endpoint={endpoint} scope={scope} />)}</ul>}</Load>
+    </section>
+  </div>;
 }
 
 function CertificateRoster({ course, endpoint, admin }: { course: string; endpoint: string; admin: boolean }) {
   const after = new URLSearchParams(location.search).get('after') ?? '0';
-  return <section className="workspace-panel">
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void get<{ saved: boolean }>(`/${admin ? 'admin' : 'teacher'}/certificates/signature`)
+      .then(result => { if (active) setSaved(result.saved === true); })
+      .catch(() => { /* Drawing remains available. */ });
+    return () => { active = false; };
+  }, [admin]);
+  return <section className="workspace-panel certificate-roster">
     <header className="panel-heading"><h2>Student certificate status</h2>
       {admin && <a href={`/admin/courses/${course}/edit#certificate-eligibility`}>Edit eligibility criteria</a>}
     </header>
@@ -115,8 +129,10 @@ function CertificateRoster({ course, endpoint, admin }: { course: string; endpoi
               {eligibility.issuerName} · {new Date(eligibility.issuedAt).toLocaleString()} ·{' '}
               {eligibility.issuanceMode === 'LEGACY' ? 'Legacy record' : humanStatus(eligibility.issuanceMode ?? '')}
             </p>}
+              {!admin && eligibility.status === 'ISSUED' && eligibility.certificateId &&
+                <CertificateActions endpoint={`${endpoint}/${eligibility.certificateId}/download`} />}
               {canIssue && <IssueCertificate key={reissueOf ?? 'new'} endpoint={endpoint} studentId={id}
-                name={name} override={override} reissueOf={reissueOf ?? undefined} />}
+                name={name} override={override} reissueOf={reissueOf ?? undefined} saved={saved} />}
             </td></tr>;
           })}</tbody>
         </table></div> : <p>No active enrolled students.</p>}
@@ -127,8 +143,8 @@ function CertificateRoster({ course, endpoint, admin }: { course: string; endpoi
   </section>;
 }
 
-function IssueCertificate({ endpoint, studentId, name, override, reissueOf }: {
-  endpoint: string; studentId: number; name: string; override: boolean; reissueOf?: string;
+function IssueCertificate({ endpoint, studentId, name, override, reissueOf, saved }: {
+  endpoint: string; studentId: number; name: string; override: boolean; reissueOf?: string; saved: boolean;
 }) {
   const [drawn, setDrawn] = useState<Blob>();
   const action = reissueOf ? 'Reissue' : 'Issue';
@@ -136,17 +152,18 @@ function IssueCertificate({ endpoint, studentId, name, override, reissueOf }: {
   return <details className="certificate-signature">
     <summary>{label}</summary>
     <AuthForm label={`Confirm ${label.toLowerCase()}`} onSubmit={async fields => {
-      const image = signatureImage(fields, drawn);
+      const useSavedSignature = fields.get('signatureMode') === 'saved';
+      const image = useSavedSignature ? undefined : signatureImage(drawn);
       const condition = override ? ' despite unmet eligibility requirements' : '';
       if (!confirm(`${action} a certificate for ${name}${condition}?`)) return;
       const data = new FormData();
-      data.set('certificate', new Blob([JSON.stringify({ studentId, override, reissueOf })], { type: 'application/json' }));
-      data.set('signature', image, image instanceof File ? image.name : 'signature.png');
+      data.set('certificate', new Blob([JSON.stringify({ studentId, override, reissueOf, useSavedSignature })], { type: 'application/json' }));
+      if (image) data.set('signature', image, 'signature.png');
       await postForm(endpoint, data);
       location.reload();
     }}>
       {reissueOf && <p>The replacement will have a new ID. The revoked ID will remain invalid.</p>}
-      <CertificateSignature onSignature={setDrawn} />
+      <CertificateSignature onSignature={setDrawn} saved={saved} />
     </AuthForm>
   </details>;
 }
@@ -155,7 +172,7 @@ function CriteriaResults({ result }: { result: Eligibility }) {
   return <>
     {result.policy === 'LEGACY' && <p>This course still uses its previous lesson and assessment completion policy.</p>}
     {result.policy === 'UNCONFIGURED' && <p>No certificate eligibility policy has been configured for this course.</p>}
-    <dl>{(Object.entries(certificateCriteria) as [keyof typeof certificateCriteria, string][])
+    <dl className="certificate-criteria">{(Object.entries(certificateCriteria) as [keyof typeof certificateCriteria, string][])
     .map(([key, label]) => {
       const { completed, total, required } = result[key];
       return <div key={key}><dt>{label}</dt><dd>{required == null ? 'Not configured'
@@ -190,10 +207,12 @@ export function StudentLearning({ scope, course, student }: { scope: 'teacher' |
           <h2>Recorded lesson completion</h2><p>{percentage(completed, data.videos.length)} · {completed} of {data.videos.length} videos completed</p>
           <ActivityList items={data.videos} empty="No published videos." />
         </section>
-        {scope === 'admin' && <section className="workspace-panel">
+        <section className="workspace-panel">
           <h2>Certificate</h2><Pill>{statuses[data.eligibility.status]}</Pill><CriteriaResults result={data.eligibility} />
+          {data.eligibility.status === 'ISSUED' && data.eligibility.certificateId &&
+            <CertificateActions endpoint={`${path}/certificates/${data.eligibility.certificateId}/download`} />}
           <a href={`${path}/certificates`}>Manage course certificates</a>
-        </section>}
+        </section>
       </>;
     }}</Load>
   </>;
@@ -204,26 +223,35 @@ function ActivityList({ items, empty }: { items: Activity[]; empty: string }) {
     <li key={item.id}>{item.title} – {humanStatus(item.status)}</li>)}</ul> : <p>{empty}</p>;
 }
 
-function CertificateRow({ item, endpoint, admin }: { item: Certificate; endpoint: string; admin: boolean }) {
-  const [download, setDownload] = useState<string>();
-  const [preview, setPreview] = useState<Blob>();
-  const downloadEndpoint = `/student/certificates/${item.id}/download`;
+function CertificateRow({ item, endpoint, scope }: { item: Certificate; endpoint: string; scope: 'admin' | 'teacher' | 'student' }) {
+  const downloadEndpoint = `${scope === 'student' ? '/student/certificates' : endpoint}/${item.id}/download`;
   return <li>
-    <p>{item.id} · {new Date(item.issuedAt).toLocaleDateString()} <Pill>{item.revoked ? 'Revoked' : 'Issued'}</Pill></p>
-    {item.replacesId && <p className="muted">Replaces revoked certificate {item.replacesId}</p>}
-    {!item.revoked && (admin ? <AuthForm label="Revoke certificate" onSubmit={async () => {
+    <header className="panel-heading"><div>
+      <h3>{item.courseTitle}</h3>
+      <p className="muted"><time dateTime={item.issuedAt}>{new Date(item.issuedAt).toLocaleDateString()}</time></p>
+    </div><Pill tone={item.revoked ? '' : 'positive'}>{item.revoked ? 'Revoked' : 'Issued'}</Pill></header>
+    {item.replacesId && <p className="muted">Replaces a revoked certificate</p>}
+    {!item.revoked && <CertificateActions endpoint={downloadEndpoint} />}
+    {!item.revoked && scope === 'admin' && <div className="certificate-revoke"><AuthForm label="Revoke certificate" onSubmit={async () => {
       if (!confirm('Revoke this certificate? The ID will no longer verify publicly.')) return;
       await post(`${endpoint}/${item.id}/revoke`);
       location.reload();
-    }} /> : <AuthForm label="Request certificate download" onSubmit={async () => {
-      setDownload((await get<{ url: string }>(downloadEndpoint)).url);
-    }} />)}
-    {!admin && !item.revoked && <div className="certificate-preview">
-      {preview ? <>
+    }} /></div>}
+  </li>;
+}
+
+function CertificateActions({ endpoint }: { endpoint: string }) {
+  const [download, setDownload] = useState<string>();
+  const [preview, setPreview] = useState<Blob>();
+  return <div className="certificate-preview">
+    <div className="workspace-actions">
+      <AuthForm label="Request certificate download" onSubmit={async () => {
+        setDownload((await get<{ url: string }>(endpoint)).url);
+      }} />
+      {preview ?
         <button type="button" onClick={() => setPreview(undefined)}>Close preview</button>
-        <CertificatePdfPreview pdf={preview} />
-      </> : <AuthForm label="Preview certificate" onSubmit={async () => {
-        const { url } = await get<{ url: string }>(downloadEndpoint);
+      : <AuthForm label="Preview certificate" onSubmit={async () => {
+        const { url } = await get<{ url: string }>(endpoint);
         try {
           const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
           if (!response.ok || !navigator.pdfViewerEnabled) throw new Error();
@@ -233,9 +261,10 @@ function CertificateRow({ item, endpoint, admin }: { item: Certificate; endpoint
           return 'Preview is unavailable. Use the PDF download instead.';
         }
       }} />}
-      {download && <p><a className="button-outline" href={download} rel="noreferrer">Download certificate PDF</a></p>}
-    </div>}
-  </li>;
+      {download && <a className="button-outline" href={download} rel="noreferrer">Download certificate PDF</a>}
+    </div>
+    {preview && <CertificatePdfPreview pdf={preview} />}
+  </div>;
 }
 
 function CertificatePdfPreview({ pdf }: { pdf: Blob }) {

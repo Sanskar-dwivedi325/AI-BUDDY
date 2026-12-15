@@ -2,7 +2,7 @@ spring:
   servlet:
     multipart:
       max-file-size: 2MB
-      max-request-size: 3MB
+      max-request-size: 5MB
   application:
     name: ai-buddy
   datasource:
@@ -26,6 +26,10 @@ spring:
   sql:
     init:
       mode: never
+  task:
+    scheduling:
+      pool:
+        size: 4
 management:
   endpoints:
     web:
@@ -49,6 +53,8 @@ server:
         secure: true
         same-site: lax
 ai-buddy:
+  notifications:
+    email-enabled: ${AI_BUDDY_NOTIFICATION_EMAIL_ENABLED:true}
   identity:
     web-origin: ${AI_BUDDY_WEB_ORIGIN:}
     from: ${AI_BUDDY_MAIL_FROM:}

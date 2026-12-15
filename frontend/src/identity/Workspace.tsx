@@ -8,6 +8,7 @@ import { DashboardPage } from '../courses/Dashboards';
 import { CourseRoute } from '../courses/CoursePages';
 import { PageHeading } from '../courses/course-ui';
 import { Notifications } from '../courses/CommunityPages';
+import { AdminMaintenance, MaintenanceHistory } from '../courses/MaintenancePages';
 import { ProfilePage } from './ProfilePage';
 import { AccountStatusFilter, accountStatus } from '../courses/AdminAccounts';
 import { AdministratorDirectory } from './AdministratorDirectory';
@@ -34,8 +35,9 @@ export function Workspace({ path }: { path: string }) {
     }).catch((error: unknown) => {
       if (!current) return;
       if (error instanceof ApiError && error.status === 401) {
-        location.replace(/^\/student\/courses\/\d+\/enroll$/.test(path)
-          ? `/login?next=${encodeURIComponent(path)}` : '/login');
+        const destination = path === '/student' || path === '/teacher' || path === '/admin' ? '/login'
+          : `/login?next=${encodeURIComponent(path + location.search + location.hash)}`;
+        location.replace(destination);
       }
       else setFailure(error instanceof ApiError && error.status === 403 ? 'forbidden' : 'unavailable');
     });
@@ -82,6 +84,8 @@ export function Workspace({ path }: { path: string }) {
 
   return <WorkspaceShell profile={profile} path={path}>
     {path === '/notifications' ? <Notifications />
+      : path === '/maintenance' ? <MaintenanceHistory />
+      : path === '/admin/maintenance' ? <AdminMaintenance />
       : path === '/account/profile' ? <ProfilePage profile={profile} onSaved={(name, hasPhoto) => {
         setProfile({ ...profile, name, hasPhoto, photoVersion: Date.now() });
       }} />
@@ -122,7 +126,7 @@ function TeacherInvitation() {
       <AuthForm label="Send invitation" onSubmit={async (fields) => {
         await post<Profile>('/admin/teachers', { name: fields.get('name'), email: fields.get('email') });
         return 'Invitation created. Check delivery in the local inbox when testing.';
-      }}><NameField /><EmailField /></AuthForm>
+      }}><NameField /><EmailField newAddress /></AuthForm>
       <a className="return-link" href="/admin/teachers">Back to teachers</a>
     </section>
   </>;
@@ -152,7 +156,7 @@ function TeacherDirectory() {
       <a className="button-outline" href="/admin/teachers/assign-courses">Assign courses</a>
     </PageHeading>
     <form className="catalog-filter" action="/admin/teachers" role="search">
-      <label>Search by teacher name, email, or ID<input name="q" type="search" maxLength={160} defaultValue={query} /></label>
+      <label>Search by teacher name or email<input name="q" type="search" maxLength={160} defaultValue={query} /></label>
       <AccountStatusFilter />
       <button type="submit">Search</button>
       {query && <a href="/admin/teachers">Clear</a>}

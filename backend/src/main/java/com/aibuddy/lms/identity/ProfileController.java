@@ -30,8 +30,8 @@ class ProfileController {
     private static final int AVATAR_DIMENSION = 384;
 
     record ProfileForm(@NotBlank @Size(max = 120) String name,
-                       @Pattern(regexp = "(?:\\+?[0-9][0-9 ()-]{2,31})?") @Size(max = 32) String phone,
-                       @Email @Size(max = 254) String contactEmail,
+                       @Size(max = 32) String phone, @Pattern(regexp = "[A-Z]{2}|") String phoneCountry,
+                       @Email @Pattern(regexp = IdentityRules.DOTTED_EMAIL) @Size(max = 254) String contactEmail,
                        MultipartFile photo, Boolean removePhoto) {}
 
     private final IdentityStore store;
@@ -55,8 +55,10 @@ class ProfileController {
             throw new IdentityProblem(HttpStatus.BAD_REQUEST, "PROFILE_PHOTO_CONFLICT",
                     "Choose either a new photo or remove the current one.");
         }
+        var previous = store.contactProfile(active.id(), active.generation()).orElseThrow(ProfileController::revoked);
         if (!store.updateContactProfile(active.id(), active.generation(), form.name().strip(),
-                optional(form.phone()), optional(form.contactEmail()), photo, remove)) {
+                ProfileContact.phone(form.phone(), form.phoneCountry(), previous.phone()),
+                optional(form.contactEmail()), photo, remove)) {
             throw revoked();
         }
         return profile(active);

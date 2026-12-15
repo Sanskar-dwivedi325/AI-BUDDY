@@ -72,8 +72,13 @@ export function IdentityPage({ path }: { path: string }) {
           if (profile.displacedDevice) sessionStorage.setItem('ai-buddy-displaced-device', profile.displacedDevice);
           else sessionStorage.removeItem('ai-buddy-displaced-device');
           const next = new URLSearchParams(location.search).get('next');
-          location.assign(profile.role === 'STUDENT' && next && /^\/student\/courses\/\d+\/enroll$/.test(next)
-            ? next : homeFor(profile.role));
+          const home = homeFor(profile.role);
+          const destination = next?.startsWith('/') ? URL.parse(next, location.origin) : null;
+          const scoped = destination && destination.origin === location.origin && (
+            destination.pathname.startsWith(`${home}/`) || destination.pathname === home ||
+            ['/maintenance', '/notifications', '/account/profile', '/account/security'].includes(destination.pathname)
+          );
+          location.assign(scoped ? destination.href : home);
         }}>
           {new URLSearchParams(location.search).get('session') === 'ended' &&
             <p role="status">Your session ended. Sign in again to continue.</p>}
@@ -97,7 +102,7 @@ export function IdentityPage({ path }: { path: string }) {
           location.assign('/verify-email');
         }}>
           <NameField />
-          <EmailField />
+          <EmailField newAddress />
           <PasswordFields />
           <label className="checkbox"><input type="checkbox" name="terms" required />
             <span>I agree to the <a href="/terms">terms</a> and <a href="/privacy">privacy notice</a>.</span></label>

@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.aibuddy.lms.course.CourseInsights.Analysis;
 import com.aibuddy.lms.course.CourseInsights.Contact;
+import com.aibuddy.lms.course.CourseInsights.Person;
+import com.aibuddy.lms.course.CourseInsights.PersonProfile;
 import com.aibuddy.lms.course.CourseInsights.Scope;
 import com.aibuddy.lms.course.CourseInsights.Workload;
 import com.aibuddy.lms.identity.IdentitySecurity.SessionIdentity;
@@ -44,16 +46,27 @@ class InsightsController {
     }
 
     @GetMapping(WORKSPACE + "/dashboard/contacts")
-    List<Contact> dashboardContacts(@PathVariable String scope, @AuthenticationPrincipal SessionIdentity active) {
-        return insights.contacts(scope(scope), active.id(), 0, 0);
+    List<Person> dashboardContacts(@PathVariable String scope, @AuthenticationPrincipal SessionIdentity active) {
+        return insights.people(scope(scope), active.id(), 0, "", 12);
     }
 
     @GetMapping("/{scope:student|teacher}/people")
-    List<Contact> people(@PathVariable String scope, @AuthenticationPrincipal SessionIdentity active,
-                        @RequestParam(defaultValue = "0") @Min(0) long beforeCourse,
+    List<Person> people(@PathVariable String scope, @AuthenticationPrincipal SessionIdentity active,
                         @RequestParam(defaultValue = "0") @Min(0) long afterPerson,
                         @RequestParam(defaultValue = "") @Size(max = 160) String q) {
-        return insights.searchContacts(scope(scope), active.id(), beforeCourse, afterPerson, q);
+        return insights.people(scope(scope), active.id(), afterPerson, q, 24);
+    }
+
+    @GetMapping("/{scope:student|teacher}/people/{id}")
+    PersonProfile person(@PathVariable String scope, @PathVariable @Min(1) long id,
+                         @RequestParam(defaultValue = "0") @Min(0) long after,
+                         @AuthenticationPrincipal SessionIdentity active) {
+        return insights.personProfile(scope(scope), active.id(), id, after);
+    }
+
+    @GetMapping("/admin/reports/enrollments")
+    List<Workload> enrollmentReport(@RequestParam(defaultValue = "0") @Min(0) long after) {
+        return insights.enrollmentReport(after);
     }
 
     @GetMapping(STAFF + "/courses/{course}/analytic-students")

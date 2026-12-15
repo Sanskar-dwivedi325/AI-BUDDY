@@ -11,7 +11,7 @@ type Lecture = { id: number; title: string; description?: string; beginsAt: stri
   status: string; zoomConnected: boolean; joinConfigured: boolean };
 type ManagedLecture = { lecture: Lecture; teacherId: number; manualJoinUrl: string | null };
 type HostChoice = { id: number; name: string };
-type Mark = { studentId: number; name: string; status: string };
+type Mark = { studentId: number; name: string; email?: string | null; status: string };
 type Correction = { id: number; studentName: string; previous: string; requested: string; reason: string;
   state: string; reviewerNote: string | null };
 type Preview = { id: number; version: number; state: string; rows: {
@@ -323,23 +323,34 @@ function ScopedRecordings({ course, lecture, scope, readOnly = false }: {
 export function AttendancePage({ scope, course, lecture, importId }: {
   scope: Scope; course: string; lecture: string; importId?: string;
 }) {
+  if (scope === 'admin') return <Load<Course> endpoint={`/admin/courses/${course}`}>{item =>
+    <LectureAttendance scope={scope} course={course} lecture={lecture} importId={importId}
+      writable={item.status !== 'ARCHIVED'} />}</Load>;
+  return <LectureAttendance scope={scope} course={course} lecture={lecture} importId={importId} writable={scope === 'teacher'} />;
+}
+
+function LectureAttendance({ scope, course, lecture, importId, writable }: {
+  scope: Scope; course: string; lecture: string; importId?: string; writable: boolean;
+}) {
   const base = `/${scope}/courses/${course}/live/${lecture}/attendance`;
   if (importId) return <Load<Preview> endpoint={`${base}/imports/${importId}`}>{(preview) =>
-    <AttendanceReview base={base} starting={preview} />}</Load>;
+    <AttendanceReview base={base} starting={preview} writable={writable} />}</Load>;
   return <>
     <PageHeading title="Lecture attendance">
       <a className="button-outline" href={`/${scope}/courses/${course}/live?view=attendance`}>Back to lectures</a>
-      {scope === 'teacher' && <>
+      {writable && <>
         <a className="workspace-button" href="#mark-attendance">Mark online</a>
         <a className="button-outline" href="#import-attendance">Import Excel</a>
       </>}
     </PageHeading>
     <Published endpoint={base} />
-    {scope === 'teacher' && <ManualAttendance base={base} />}
-    {scope === 'teacher' && <section id="import-attendance" className="workspace-panel edit-panel">
+    {writable && <ManualAttendance base={base} />}
+    {writable && <section id="import-attendance" className="workspace-panel edit-panel">
       <h2>Import attendance from Excel</h2>
-      <p>Use one sheet with <code>student_id</code> or verified <code>email</code> and <code>status</code> headers.
-        Missing students are left unchanged.</p>
+      <p>Download the roster workbook and enter <strong>p</strong> for Present, <strong>a</strong> for Absent, or <strong>um</strong> for Unmarked.
+        Every row starts as <strong>um</strong>. Upload the edited workbook and review the full status names before publishing.
+        Publishing applies every included mark, including Unmarked. Rows not included keep their previous marks.</p>
+      <p><a className="button-outline" href={`/api/v1${base}/template.xlsx`}>Download attendance workbook</a></p>
       <AuthForm label="Upload and review" onSubmit={async (fields) => {
         const review = await postForm<Preview>(`${base}/imports`, fields);
         location.assign(`${base}/imports/${review.id}`);
@@ -374,9 +385,9 @@ function ManualAttendance({ base }: { base: string }) {
         location.assign(`${base}/imports/${review.id}`);
       }}>
         <div className="table-scroll attendance-roster" tabIndex={0} role="region" aria-label="Students to mark"><table className="workspace-table">
-          <thead><tr><th scope="col">Student</th><th scope="col">Mark</th></tr></thead>
-          <tbody>{marks.map(mark => <tr key={mark.studentId}><td>{mark.name}</td><td>
-            <select aria-label={`Mark for ${mark.name} (${mark.studentId})`} name={String(mark.studentId)} defaultValue={mark.status}>
+          <thead><tr><th scope="col">Student</th><th scope="col">Email</th><th scope="col">Mark</th></tr></thead>
+          <tbody>{marks.map(mark => <tr key={mark.studentId}><td>{mark.name}</td><td>{mark.email ?? '—'}</td><td>
+            <select aria-label={`Mark for ${mark.name}${mark.email ? ` (${mark.email})` : ''}`} name={String(mark.studentId)} defaultValue={mark.status}>
               <option value="PRESENT">Present</option><option value="ABSENT">Absent</option><option value="UNMARKED">Unmarked</option>
             </select>
           </td></tr>)}</tbody>
@@ -451,14 +462,17 @@ function Published({ endpoint }: { endpoint: string }) {
     void refresh();
     return () => { running = false; clearTimeout(timer); events.close(); };
   }, [endpoint]);
+  const showEmail = marks?.some(item => item.email);
   return <section className="workspace-panel table-scroll">
     <h2>Published attendance</h2>
     {error ? <p role="alert">{error}</p> : !marks ? <p role="status">Loading attendance…</p>
       : !marks.length ? <p>No attendance records to show.</p>
         : <><AttendanceChart marks={marks} />
         <div className="table-scroll attendance-roster" tabIndex={0} role="region" aria-label="Published student marks">
-        <table className="workspace-table"><thead><tr><th scope="col">Student</th><th scope="col">Status</th></tr></thead>
-          <tbody>{marks.map((mark) => <tr key={mark.studentId}><td>{mark.name}</td><td>{mark.status.toLowerCase()}</td></tr>)}</tbody>
+        <table className="workspace-table"><thead><tr><th scope="col">Student</th>
+          {showEmail && <th scope="col">Email</th>}<th scope="col">Status</th></tr></thead>
+          <tbody>{marks.map((mark) => <tr key={mark.studentId}><td>{mark.name}</td>
+            {showEmail && <td>{mark.email ?? '—'}</td>}<td>{mark.status.toLowerCase()}</td></tr>)}</tbody>
         </table></div></>}
   </section>;
 }
@@ -485,7 +499,7 @@ function AttendanceChart({ marks }: { marks: Mark[] }) {
   </figure>;
 }
 
-function AttendanceReview({ base, starting }: { base: string; starting: Preview }) {
+function AttendanceReview({ base, starting, writable }: { base: string; starting: Preview; writable: boolean }) {
   const [review, setReview] = useState(starting);
   const endpoint = `${base}/imports/${review.id}`;
   const unresolved = review.rows.some((r) => r.resolution === 'UNRESOLVED');
@@ -494,18 +508,18 @@ function AttendanceReview({ base, starting }: { base: string; starting: Preview 
       <a className="button-outline" href={base}>Back to attendance</a>
     </PageHeading>
     <section className="workspace-panel table-scroll">
-      <table className="workspace-table"><thead><tr><th>Row</th><th>Identifier</th><th>Previous</th>
+      <table className="workspace-table"><thead><tr><th>Row</th><th>Student email</th><th>Previous</th>
         <th>Proposed</th><th>Resolution</th><th>Action</th></tr></thead>
         <tbody>{review.rows.map((row) => <tr key={row.row}>
-          <td>{row.row}</td><td>{row.identifier}</td><td>{row.previous ?? 'Unmarked'}</td>
+          <td>{row.row}</td><td>{row.identifier.includes('@') ? row.identifier : '—'}</td><td>{row.previous ?? 'Unmarked'}</td>
           <td>{row.proposed ?? '—'}</td><td>{row.resolution === 'UNRESOLVED' ? row.issue : row.resolution}</td>
-          <td>{review.state === 'REVIEW' && row.resolution !== 'EXCLUDED' && <AuthForm label="Exclude"
+          <td>{writable && review.state === 'REVIEW' && row.resolution !== 'EXCLUDED' && <AuthForm label="Exclude"
             onSubmit={async () => {
               setReview(await put<Preview>(`${endpoint}/rows/${row.row}/exclude`, { version: review.version }));
             }} />}</td>
         </tr>)}</tbody>
       </table>
-      {review.state === 'REVIEW' && (unresolved ? <p role="status">Exclude flagged rows or return to attendance and correct them.</p>
+      {writable && review.state === 'REVIEW' && (unresolved ? <p role="status">Exclude flagged rows or return to attendance and correct them.</p>
         : <AuthForm label="Publish attendance" onSubmit={async () => {
           setReview(await post<Preview>(`${endpoint}/publish`, { version: review.version }));
         }} />)}

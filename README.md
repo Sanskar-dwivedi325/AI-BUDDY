@@ -43,6 +43,12 @@ npm run dev
 - [Open Mailpit](http://127.0.0.1:8025) to read verification, invitation, and password reset emails. Local mail is not sent externally; use fictional addresses such as `student@example.invalid`.
 - [Check API readiness](http://127.0.0.1:8080/actuator/health/readiness) if the site cannot connect.
 
+Course and maintenance notification emails use the same configured SMTP sender as account mail. Set
+`AI_BUDDY_NOTIFICATION_EMAIL_ENABLED=false` to pause the notification email worker without disabling
+identity email or in-app notices. The email queue resumes when the worker is enabled again. For hosted
+instances, preserve streaming proxy responses for `/api/v1/notifications/events` and use the existing
+HTTPS web origin in notification links.
+
 ### Create the first local administrator
 
 There is no built-in password. From `backend`, build the JAR and run the one-time interactive bootstrap to create the protected owner:
@@ -54,9 +60,9 @@ java -jar target/lms-0.1.0-SNAPSHOT.jar bootstrap-admin --spring.profiles.active
 
 On Linux, replace `.\mvnw.cmd` with `bash ./mvnw`. Follow the prompts, then sign in and publish a course. The catalog is empty until a course is published.
 
-Set `AI_BUDDY_OWNER_EMAIL` in your local configuration to prefill the email prompt. The owner account is protected; only the owner can remove another administrator. Invited administrators cannot sign in until they use their expiring email link and temporary password to set a different password.
+Set `AI_BUDDY_OWNER_EMAIL` in your local configuration to prefill the email prompt. The super-admin account is protected; only the super admin can manage other administrator accounts. Invited administrators cannot sign in until they use their expiring email link and temporary password to set a different password.
 
-For an existing installation, the original bootstrapped administrator remains the owner. If the installation needs a different owner, invite and activate that administrator first, then run the same bootstrap command with `--transfer-owner`. Enter the new owner's email and the current owner's password at the interactive prompts. Transfers are audited and are not available through the website.
+For an existing installation, the original bootstrapped administrator starts as the super admin. To transfer ownership, activate the replacement administrator first, then use **Manage administrators → Transfer super admin role** and confirm your current password. The former owner remains a regular administrator. The interactive bootstrap command with `--transfer-owner` is still available for operators. Transfers are audited.
 
 ### Bootstrap an owner on a hosted installation
 

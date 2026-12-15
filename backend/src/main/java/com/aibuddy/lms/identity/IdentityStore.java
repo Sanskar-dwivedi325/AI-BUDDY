@@ -101,7 +101,8 @@ class IdentityStore {
     }
 
     List<Account> adminList(long afterId, int limit) {
-        return db.sql("SELECT " + ACCOUNT_FIELDS + " FROM users WHERE role = 'ADMIN' AND id > ? ORDER BY id LIMIT ?")
+        return db.sql("SELECT " + ACCOUNT_FIELDS
+                + " FROM users WHERE role = 'ADMIN' AND deleted_at IS NULL AND id > ? ORDER BY id LIMIT ?")
                 .params(afterId, limit).query(ACCOUNT).list();
     }
 
@@ -201,17 +202,26 @@ class IdentityStore {
         disable(id);
         db.sql("""
                 UPDATE users SET deleted_at=CURRENT_TIMESTAMP(6), email=?, full_name='Deleted account',
-                    password_hash=NULL, contact_email=NULL, contact_phone=NULL, profile_photo=NULL, verified_at=NULL
+                    password_hash=NULL, contact_email=NULL, contact_phone=NULL, profile_photo=NULL,
+                    certificate_signature=NULL, verified_at=NULL
                 WHERE id=?
                 """).params("deleted-" + java.util.UUID.randomUUID() + "@account.invalid", id).update();
         db.sql("DELETE FROM zoom_hosts WHERE teacher_id=?").param(id).update();
     }
 
     Optional<ContactProfile> managedProfile(long id) {
+        return contactProfile(id, "('STUDENT','TEACHER')");
+    }
+
+    Optional<ContactProfile> administratorProfile(long id) {
+        return contactProfile(id, "('ADMIN')");
+    }
+
+    private Optional<ContactProfile> contactProfile(long id, String allowedRoles) {
         return db.sql("""
                 SELECT full_name,email,contact_phone,contact_email,profile_photo IS NOT NULL
-                FROM users WHERE id=? AND role IN ('STUDENT','TEACHER') AND deleted_at IS NULL
-                """).param(id).query((row,index)->new ContactProfile(row.getString(1),row.getString(2),
+                FROM users WHERE id=? AND deleted_at IS NULL AND role IN
+                """ + allowedRoles).param(id).query((row,index)->new ContactProfile(row.getString(1),row.getString(2),
                         row.getString(3),row.getString(4),row.getBoolean(5))).optional();
     }
 

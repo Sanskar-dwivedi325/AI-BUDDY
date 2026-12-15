@@ -40,9 +40,26 @@ class ManagementUpgradeIT {
                     INSERT INTO certificates(public_id,course_id,student_id,issued_by,course_title,storage_key)
                     VALUES ('fa2bb770-7b30-4a39-82ab-a9730634cb63',1,2,1,'Existing course','fixture.pdf')
                     """).update();
+            db.sql("""
+                    INSERT INTO quizzes(id,course_id,title,duration_minutes,max_attempts,opens_at,closes_at,questions)
+                    VALUES (1,1,'Existing quiz',5,1,UTC_TIMESTAMP(6)-INTERVAL 1 HOUR,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR,JSON_ARRAY())
+                    """).update();
+            db.sql("""
+                    INSERT INTO quiz_attempts(id,quiz_id,student_id,number,deadline)
+                    VALUES (1,1,2,1,'2027-01-01 12:00:00')
+                    """).update();
+            db.sql("""
+                    INSERT INTO user_notifications(id,user_id,course_id,kind,label,target)
+                    VALUES (1,2,1,'COURSE_MESSAGE','Existing notice','/notifications')
+                    """).update();
+            db.sql("""
+                    INSERT INTO outbox_events(id,event_type,aggregate_id,payload,occurred_at,available_at)
+                    VALUES (UUID(),'COMMUNITY_NOTIFICATION','1',JSON_OBJECT('notificationId',1),
+                            UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
+                    """).update();
 
             var latest = Flyway.configure().dataSource(source).load();
-            assertThat(latest.migrate().migrationsExecuted).isEqualTo(2);
+            assertThat(latest.migrate().migrationsExecuted).isEqualTo(8);
             latest.validate();
             assertThat(db.sql("SELECT status FROM courses WHERE id=1 AND deleted_at IS NULL AND NOT criteria_configured")
                     .query(String.class).single()).isEqualTo("ARCHIVED");
@@ -60,6 +77,12 @@ class ManagementUpgradeIT {
                     .query(Integer.class).single()).isEqualTo(70);
             assertThat(db.sql("SELECT issuance_mode FROM certificates WHERE storage_key='fixture.pdf' AND issued_by=1")
                     .query(String.class).single()).isEqualTo("LEGACY");
+            assertThat(db.sql("""
+                    SELECT COUNT(*) FROM quiz_attempts WHERE id=1 AND started_at IS NULL AND NOT timed_out
+                        AND deadline='2027-01-01 12:00:00'
+                    """).query(Integer.class).single()).isEqualTo(1);
+            assertThat(db.sql("SELECT COUNT(*) FROM user_notifications WHERE id=1 AND email_available_at IS NOT NULL")
+                    .query(Integer.class).single()).isEqualTo(1);
         }
     }
 }

@@ -5,6 +5,7 @@ import { IdentityPage } from './identity/IdentityPages';
 import { Workspace } from './identity/Workspace';
 import { PublicCourses } from './courses/CoursePages';
 import { PublicCertificate } from './courses/AcademicPages';
+import { PublicMaintenanceNotice } from './courses/MaintenancePages';
 import { SiteFooter } from './SiteFooter';
 import './style.css';
 import './courses/workspace.css';
@@ -44,8 +45,9 @@ if (!root) throw new Error('Missing application root');
 const path = location.pathname.replace(/\/$/, '') || '/';
 const publicCourses = path === '/' || /^\/courses(?:\/\d+)?$/.test(path);
 const workspaceRoute = /^\/(student|teacher|admin)(?:\/|$)/.test(path)
-  || path === '/account/security' || path === '/account/profile' || path === '/notifications';
+  || path === '/account/security' || path === '/account/profile' || path === '/notifications' || path === '/maintenance';
 createRoot(root).render(<StrictMode>
+  {!workspaceRoute && path !== '/health' && <PublicMaintenanceNotice />}
   {path === '/health' ? <Foundation /> : publicCourses ? <PublicCourses path={path} />
     : path === '/certificates/verify' ? <PublicCertificate />
     : workspaceRoute ? <Workspace path={path} /> : <IdentityPage path={path} />}

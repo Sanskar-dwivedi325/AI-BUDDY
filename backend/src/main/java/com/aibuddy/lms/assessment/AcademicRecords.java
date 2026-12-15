@@ -14,11 +14,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.aibuddy.lms.course.CourseAccess;
+import com.aibuddy.lms.community.CourseNotifications;
 import com.aibuddy.lms.media.PrivateStorage;
 
 @Service
 class AcademicRecords {
-    private static final String STYLED_CERTIFICATES = "certificates/v2/";
+    private static final String PREVIOUS_CERTIFICATES = "certificates/v2/";
+    private static final String STYLED_CERTIFICATES = "certificates/v3/qr/";
     record Points(long studentId, String studentName, int assignmentMarks, int assignmentMax, int quizMarks, int quizMax,
                   Double assignmentAveragePercent, Double quizAveragePercent,
                   Double liveAttendancePercent, Double videoCompletionPercent) {}
@@ -40,14 +42,19 @@ class AcademicRecords {
     private final JdbcClient db;
     private final CourseAccess access;
     private final PrivateStorage storage;
+    private final CourseNotifications notifications;
     private final String font;
+    private final String webOrigin;
 
-    AcademicRecords(JdbcClient db, CourseAccess access, PrivateStorage storage,
-                    @Value("${ai-buddy.certificates.font:}") String font) {
+    AcademicRecords(JdbcClient db, CourseAccess access, PrivateStorage storage, CourseNotifications notifications,
+                    @Value("${ai-buddy.certificates.font:}") String font,
+                    @Value("${ai-buddy.identity.web-origin}") String webOrigin) {
         this.db=db;
         this.access=access;
         this.storage=storage;
+        this.notifications=notifications;
         this.font=font;
+        this.webOrigin=webOrigin;
     }
 
     List<Points> gradebook(long course,long teacher,long after) {
@@ -245,7 +252,7 @@ class AcademicRecords {
         String id = UUID.randomUUID().toString();
         String key = STYLED_CERTIFICATES + UUID.randomUUID() + ".pdf";
         Instant issuedAt = Instant.now();
-        storage.store(key,"application/pdf",CertificateArtwork.render(name,title,id,issuedAt,font,signature));
+        storage.store(key,"application/pdf",CertificateArtwork.render(name,title,verificationUrl(id),issuedAt,font,signature));
         if (priorId != null) {
             db.sql("""
                     INSERT INTO revoked_certificate_history(public_id,course_id,student_id,issued_by,course_title,storage_key,
@@ -264,6 +271,7 @@ class AcademicRecords {
                 .param("title",title).param("key",key).param("time",Timestamp.from(issuedAt))
                 .param("mode",override ? "ADMIN_OVERRIDE" : "ELIGIBILITY")
                 .param("prior",priorId,java.sql.Types.CHAR).update();
+        notifications.certificate(student,course,id,title,false);
         return new Certificate(id,title,issuedAt,false,priorId);
     }
 
@@ -275,6 +283,9 @@ class AcademicRecords {
                 UPDATE certificates SET revoked_at=CURRENT_TIMESTAMP(6),revoked_by=?
                 WHERE public_id=? AND course_id=? AND revoked_at IS NULL
                 """).params(admin,id,course).update()==0) throw QuizService.missing();
+        db.sql("SELECT student_id,course_title FROM certificates WHERE public_id=? AND course_id=?")
+                .params(id,course).query((row,index) -> Map.entry(row.getLong(1),row.getString(2))).optional()
+                .ifPresent(row -> notifications.certificate(row.getKey(),course,id,row.getValue(),true));
     }
 
     Certificate verify(String id) {
@@ -299,22 +310,53 @@ class AcademicRecords {
 
     @Transactional
     public String download(String id,long student) {
+        return grant(id,student,false);
+    }
+
+    @Transactional
+    public String staffDownload(long course,String id,long actor) {
+        access.staff(course,actor,false);
+        return grant(id,course,true);
+    }
+
+    private String grant(String id,long owner,boolean byCourse) {
         var certificate=db.sql("""
                 SELECT c.storage_key,u.full_name,c.course_title,c.issued_at
                 FROM certificates c JOIN users u ON u.id=c.student_id
-                WHERE c.public_id=? AND c.student_id=? AND c.revoked_at IS NULL
+                WHERE c.public_id=? AND c.revoked_at IS NULL AND
+                      ((? AND c.course_id=?) OR (NOT ? AND c.student_id=?))
                 FOR UPDATE
-                """).params(id,student).query((row,index)->new DownloadCertificate(row.getString(1),
+                """).params(id,byCourse,owner,byCourse,owner).query((row,index)->new DownloadCertificate(row.getString(1),
                 row.getString(2),row.getString(3),row.getTimestamp(4).toInstant()))
                 .optional().orElseThrow(QuizService::missing);
         String key=certificate.key();
-        if (!key.startsWith(STYLED_CERTIFICATES)) {
-            key=STYLED_CERTIFICATES+id+".pdf";
-            storage.store(key,"application/pdf",CertificateArtwork.render(certificate.studentName(),
-                    certificate.courseTitle(),id,certificate.issuedAt(),font,null));
-            db.sql("UPDATE certificates SET storage_key=? WHERE public_id=?").params(key,id).update();
+        try {
+            if (!key.startsWith(STYLED_CERTIFICATES)) {
+                byte[] updated = key.startsWith(PREVIOUS_CERTIFICATES)
+                        ? CertificateArtwork.upgrade(storage.readSmallPdf(key), verificationUrl(id))
+                        : CertificateArtwork.render(certificate.studentName(),certificate.courseTitle(),
+                                verificationUrl(id),certificate.issuedAt(),font,null);
+                key = storeView(id, updated);
+            } else {
+                storage.inspect(key);
+            }
+        } catch (ResponseStatusException unavailable) {
+            throw new ResponseStatusException(unavailable.getStatusCode() == HttpStatus.CONFLICT
+                    ? HttpStatus.NOT_FOUND : unavailable.getStatusCode(),
+                    "The issued certificate file is unavailable. Contact your administrator.");
         }
         return storage.submissionUrl(key,"certificate.pdf");
+    }
+
+    private String verificationUrl(String id) {
+        return webOrigin.replaceFirst("/+$","") + "/certificates/verify?id=" + id;
+    }
+
+    private String storeView(String id,byte[] pdf) {
+        String key=STYLED_CERTIFICATES+id+".pdf";
+        storage.store(key,"application/pdf",pdf);
+        db.sql("UPDATE certificates SET storage_key=? WHERE public_id=?").params(key,id).update();
+        return key;
     }
 
     private boolean legacyEligible(long course,long student,int pass) {

@@ -49,7 +49,7 @@ for (const fixture of roles) {
     } }));
     const contact = fixture.role === 'student' ? { id: 201, name: 'Meera Shah' } : { id: 301, name: 'Course Student' };
     await page.route(`**/api/v1/${fixture.role}/dashboard/contacts`, route => route.fulfill({ json: [
-      { ...contact, courseId: 701, courseTitle: 'Machine Learning Foundations', hasPhoto: false },
+      { ...contact, photoCourseId: 701, courseCount: 2, hasPhoto: false },
     ] }));
     if (fixture.role !== 'student') {
       await page.route(`**/api/v1/${fixture.role}/analytics`, route => route.fulfill({ json: {
@@ -69,14 +69,17 @@ for (const fixture of roles) {
       await page.goto(`/${fixture.role}`);
       await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();
       await expect(page.getByRole('link', { name: 'AI Buddy', exact: true })).toBeVisible();
-      await expect(page.locator('.workspace-sidebar a[href^="/account/"]')).toHaveCount(0);
+      const sidebar = page.locator('.workspace-sidebar');
+      const nav = sidebar.getByRole('navigation', { name: `${fixture.role} workspace` });
+      await expect(nav).toBeVisible();
+      expect((await sidebar.boundingBox())!.x).toBeLessThan((await page.locator('.workspace-topbar').boundingBox())!.x);
       await page.getByLabel('Account menu').click();
       await expect(page.getByRole('link', { name: 'My profile' })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Account security' })).toBeVisible();
       await page.getByLabel('Account menu').click();
-      const contactLink = page.getByRole('link', { name: new RegExp(contact.name + ' Machine Learning Foundations') });
-      await expect(contactLink).toHaveAttribute('href', fixture.role === 'student'
-        ? '/student/courses/701/messages?with=201' : `/${fixture.role}/courses/701/analytics?student=301`);
+      const contactLink = page.getByRole('link', { name: new RegExp(contact.name + ' 2 courses') });
+      await expect(contactLink).toHaveAttribute('href', fixture.role === 'admin'
+        ? '/admin/students/301' : `/${fixture.role}/people/${contact.id}`);
       if (fixture.role !== 'student') {
         await expect(page.getByRole('figure', { name: 'Quiz submissions' })).toContainText('Average best score: 78%');
         await expect(page.getByRole('figure', { name: 'Assignments' })).toContainText('Average released score: 85%');

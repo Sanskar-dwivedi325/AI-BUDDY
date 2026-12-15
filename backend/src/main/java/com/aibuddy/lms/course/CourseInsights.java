@@ -13,6 +13,8 @@ class CourseInsights {
     enum Scope { STUDENT, TEACHER, ADMIN }
 
     record Contact(long id, String name, long courseId, String courseTitle, boolean hasPhoto) {}
+    record Person(long id, String name, String email, long photoCourseId, boolean hasPhoto, long courseCount) {}
+    record PersonProfile(Person person, List<Contact> courses) {}
     record Metrics(long students, long present, long absent, long unmarked, long completedLessons, long lessons,
                    long submittedQuizzes, long quizzes, long submittedAssignments, long releasedAssignments,
                    long assignments, Double averageQuizPercent, Double averageAssignmentPercent) {}
@@ -52,14 +54,38 @@ class CourseInsights {
                 .query(CourseInsights::contact).list();
     }
 
-    List<Contact> searchContacts(Scope scope, long actor, long beforeCourse, long afterPerson, String query) {
+    List<Person> people(Scope scope, long actor, long after, String query, int limit) {
         String searchFields = scope == Scope.STUDENT ? "u.full_name,c.title" : "u.full_name,u.email,u.id,c.title";
-        return contactsQuery(scope, actor, 0, CONTACT_COLUMNS, """
-                AND (:before=0 OR c.id<:before OR (c.id=:before AND u.id>:after))
-                AND LOCATE(LOWER(:query),LOWER(CONCAT_WS(' ',
-                """ + searchFields + ")))>0 ORDER BY c.id DESC,u.id LIMIT 24")
-                .param("before", beforeCourse).param("after", afterPerson).param("query", query.strip())
-                .query(CourseInsights::contact).list();
+        return contactsQuery(scope, actor, 0, PERSON_COLUMNS, """
+                AND u.id>:after
+                GROUP BY u.id,u.full_name,u.email,has_photo
+                HAVING MAX(LOCATE(LOWER(:query),LOWER(CONCAT_WS(' ',
+                """ + searchFields + "))))>0 ORDER BY u.id LIMIT :limit")
+                .param("after", after).param("query", query.strip()).param("limit", limit).param("staff", scope != Scope.STUDENT)
+                .query(CourseInsights::person).list();
+    }
+
+    private static final String PERSON_COLUMNS = """
+            SELECT u.id,u.full_name,IF(:staff,u.email,NULL) AS student_email,
+                MAX(c.id) AS photo_course_id,u.profile_photo IS NOT NULL AS has_photo,
+                COUNT(DISTINCT c.id) AS course_count FROM courses c
+            """;
+
+    private static Person person(java.sql.ResultSet row, int index) throws java.sql.SQLException {
+        return new Person(row.getLong("id"), row.getString("full_name"), row.getString("student_email"), row.getLong("photo_course_id"),
+                row.getBoolean("has_photo"), row.getLong("course_count"));
+    }
+
+    @Transactional(readOnly = true)
+    PersonProfile personProfile(Scope scope, long actor, long id, long after) {
+        Person person = contactsQuery(scope, actor, 0, PERSON_COLUMNS,
+                " AND u.id=:id GROUP BY u.id,u.full_name,u.email,has_photo")
+                .param("id", id).param("staff", scope != Scope.STUDENT)
+                .query(CourseInsights::person).optional().orElseThrow(CourseInsights::unavailable);
+        List<Contact> courses = contactsQuery(scope, actor, 0, CONTACT_COLUMNS,
+                " AND u.id=:id AND c.id>:after ORDER BY c.id LIMIT 24")
+                .param("id", id).param("after", after).query(CourseInsights::contact).list();
+        return new PersonProfile(person, courses);
     }
 
     private static Contact contact(java.sql.ResultSet row, int index) throws java.sql.SQLException {
@@ -165,6 +191,17 @@ class CourseInsights {
                 GROUP BY c.id,c.title,c.status ORDER BY c.id LIMIT 24
                 """).params(teacher, after).query((row, index) -> new Workload(row.getLong("id"), row.getString("title"),
                 row.getString("status"), row.getLong("students"))).list();
+    }
+
+    List<Workload> enrollmentReport(long after) {
+        return db.sql("""
+                SELECT c.id,c.title,c.status,COUNT(u.id) AS students FROM courses c
+                LEFT JOIN enrollments e ON e.course_id=c.id AND e.revoked_at IS NULL
+                LEFT JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
+                WHERE c.status='PUBLISHED' AND c.id>?
+                GROUP BY c.id,c.title,c.status ORDER BY c.id LIMIT 24
+                """).param(after).query((row, index) -> new Workload(row.getLong("id"), row.getString("title"),
+                        row.getString("status"), row.getLong("students"))).list();
     }
 
     private TeacherCoverage teacherCoverage() {

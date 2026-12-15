@@ -18,20 +18,46 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import com.aibuddy.lms.course.CourseAccess;
-import com.aibuddy.lms.media.JpegImages;
 import com.aibuddy.lms.identity.IdentitySecurity.SessionIdentity;
 
 @RestController
 @RequestMapping("/api/v1")
 class AcademicController {
     record Policy(@NotNull @Min(0) @Max(100) Integer quizPassPercent) {}
-    record Student(@NotNull @Min(1) Long studentId, Boolean override, UUID reissueOf) {}
+    private static final String ADMIN_SIGNATURE="/admin/certificates/signature";
+    private static final String TEACHER_SIGNATURE="/teacher/certificates/signature";
+    record Student(@NotNull @Min(1) Long studentId, Boolean override, UUID reissueOf, Boolean useSavedSignature) {}
     private final AcademicRecords records;
     private final CourseAccess access;
+    private final SavedCertificateSignatures signatures;
 
-    AcademicController(AcademicRecords records, CourseAccess access) {
+    AcademicController(AcademicRecords records, CourseAccess access, SavedCertificateSignatures signatures) {
         this.records=records;
         this.access=access;
+        this.signatures=signatures;
+    }
+
+    @GetMapping({ADMIN_SIGNATURE,TEACHER_SIGNATURE})
+    ResponseEntity<Map<String,Boolean>> savedSignature(@AuthenticationPrincipal SessionIdentity actor) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("saved",signatures.exists(actor)));
+    }
+
+    @GetMapping({ADMIN_SIGNATURE+"/image",TEACHER_SIGNATURE+"/image"})
+    ResponseEntity<byte[]> signatureImage(@AuthenticationPrincipal SessionIdentity actor) {
+        var image=signatures.find(actor).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_PNG).body(image);
+    }
+
+    @PutMapping(path={ADMIN_SIGNATURE,TEACHER_SIGNATURE},consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveSignature(@AuthenticationPrincipal SessionIdentity actor,@RequestPart("signature") MultipartFile image) {
+        signatures.save(actor,SavedCertificateSignatures.clean(image));
+    }
+
+    @DeleteMapping({ADMIN_SIGNATURE,TEACHER_SIGNATURE})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteSignature(@AuthenticationPrincipal SessionIdentity actor) {
+        signatures.save(actor,null);
     }
 
     @GetMapping("/teacher/courses/{course}/students/{student}/learning")
@@ -92,9 +118,10 @@ class AcademicController {
 
     @PostMapping(path="/admin/courses/{course}/certificates",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     AcademicRecords.Certificate issue(@PathVariable long course,@AuthenticationPrincipal SessionIdentity admin,
-                                       @Valid @RequestPart("certificate") Student input,@RequestPart("signature") MultipartFile image) {
+                                       @Valid @RequestPart("certificate") Student input,
+                                       @RequestPart(value="signature",required=false) MultipartFile image) {
         return records.issue(course,input.studentId(),admin.id(),false,Boolean.TRUE.equals(input.override()),
-                input.reissueOf(),signature(image));
+                input.reissueOf(),signatures.forIssue(admin,Boolean.TRUE.equals(input.useSavedSignature()),image));
     }
 
     @GetMapping("/teacher/courses/{course}/certificates/candidates")
@@ -105,9 +132,10 @@ class AcademicController {
 
     @PostMapping(path="/teacher/courses/{course}/certificates",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     AcademicRecords.Certificate issueTeaching(@PathVariable long course,@AuthenticationPrincipal SessionIdentity teacher,
-                                               @Valid @RequestPart("certificate") Student input,@RequestPart("signature") MultipartFile image) {
+                                               @Valid @RequestPart("certificate") Student input,
+                                               @RequestPart(value="signature",required=false) MultipartFile image) {
         return records.issue(course,input.studentId(),teacher.id(),true,Boolean.TRUE.equals(input.override()),
-                input.reissueOf(),signature(image));
+                input.reissueOf(),signatures.forIssue(teacher,Boolean.TRUE.equals(input.useSavedSignature()),image));
     }
 
     @GetMapping("/student/courses/{course}/certificates/status")
@@ -118,7 +146,22 @@ class AcademicController {
 
     @GetMapping("/admin/courses/{course}/certificates")
     List<AcademicRecords.Certificate> issued(@PathVariable long course,@AuthenticationPrincipal SessionIdentity admin) {
+        access.staff(course,admin.id(),false);
         return records.list(course,admin.id(),true);
+    }
+
+    @GetMapping("/teacher/courses/{course}/certificates")
+    List<AcademicRecords.Certificate> teachingIssued(@PathVariable long course,@AuthenticationPrincipal SessionIdentity teacher) {
+        access.teacher(course,teacher.id());
+        return records.list(course,teacher.id(),true);
+    }
+
+    @GetMapping({"/admin/courses/{course}/certificates/{id}/download",
+                 "/teacher/courses/{course}/certificates/{id}/download"})
+    ResponseEntity<Map<String,String>> staffDownload(@PathVariable long course,@PathVariable UUID id,
+                                                     @AuthenticationPrincipal SessionIdentity staff) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("url",records.staffDownload(course,id.toString(),staff.id())));
     }
 
     @PostMapping("/admin/courses/{course}/certificates/{id}/revoke")
@@ -144,11 +187,4 @@ class AcademicController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(records.verify(id.toString()));
     }
 
-    private static byte[] signature(MultipartFile image) {
-        try {
-            return JpegImages.resize(image,800);
-        } catch (IllegalArgumentException invalid) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Provide a valid PNG or JPEG signature under 2 MB.");
-        }
-    }
 }

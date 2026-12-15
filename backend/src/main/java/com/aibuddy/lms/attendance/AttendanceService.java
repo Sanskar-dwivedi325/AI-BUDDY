@@ -28,7 +28,7 @@ public class AttendanceService {
     record Row(int row, String identifier, Long studentId, String previous, String proposed, String resolution, String issue,
                long expected) {}
     record Preview(long id, long lectureId, long version, String state, List<Row> rows) {}
-    record Mark(long studentId, String name, String status) {}
+    record Mark(long studentId, String name, String email, String status) {}
     record ManualMark(long studentId, String status) {}
     record Correction(long id,long studentId,String studentName,String previous,String requested,String reason,
                       String state,String reviewerNote,long baseVersion) {}
@@ -63,16 +63,23 @@ public class AttendanceService {
     }
 
     List<Mark> manualRoster(long course, long lecture, long teacher, long after, String query) {
-        check(course, lecture, teacher);
+        access.staff(course, teacher, false);
+        lectures.requireLecture(course, lecture);
         return db.sql("""
-                SELECT u.id,u.full_name,COALESCE(a.status,'UNMARKED')
+                SELECT u.id,u.full_name,u.email,COALESCE(a.status,'UNMARKED')
                 FROM enrollments e JOIN users u ON u.id=e.student_id AND u.status='ACTIVE' AND u.role='STUDENT'
                 LEFT JOIN attendance_records a ON a.student_id=u.id AND a.lecture_id=:lecture
                 WHERE e.course_id=:course AND e.revoked_at IS NULL AND u.id>:after
                     AND LOCATE(LOWER(:query),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
                 ORDER BY u.id LIMIT 50
                 """).param("lecture", lecture).param("course", course).param("after", after).param("query", query.strip())
-                .query((row, index) -> new Mark(row.getLong(1),row.getString(2),row.getString(3))).list();
+                .query((row, index) -> new Mark(row.getLong(1),row.getString(2),row.getString(3),row.getString(4))).list();
+    }
+
+    byte[] template(long course, long lecture, long actor) {
+        access.staff(course, actor, false);
+        lectures.requireLecture(course, lecture);
+        return AttendanceWorkbook.template(roster(course, true).keySet().stream().sorted().toList());
     }
 
     private Preview stageRows(long course, long lecture, long teacher, AttendanceWorkbook.Parsed workbook) {
@@ -91,7 +98,7 @@ public class AttendanceService {
             String issue = entry.problem();
             if (issue == null) {
                 if (student == null) issue = "Student is not on the active roster.";
-                else if (!STATUS.contains(entry.status())) issue = "Use Present, Absent, or Unmarked.";
+                else if (!STATUS.contains(entry.status())) issue = "Use p (Present), a (Absent), or um (Unmarked).";
                 else if (!used.add(student)) issue = "Duplicate student row. Exclude the duplicate or re-upload.";
             }
             Previous previous = student == null ? null : marks.get(student);
@@ -110,7 +117,8 @@ public class AttendanceService {
     }
 
     Preview preview(long course, long lecture, long id, long teacher) {
-        check(course, lecture, teacher);
+        access.staff(course, teacher, false);
+        lectures.requireLecture(course, lecture);
         State state = requireImport(lecture, id, teacher, false);
         return new Preview(state.id(), state.lecture(), state.version(), state.state(), rows(id));
     }
@@ -180,17 +188,17 @@ public class AttendanceService {
         switch (scope) {
             case "student" -> access.student(course, actor);
             case "teacher" -> access.teacher(course, actor);
-            case "admin" -> { } // Protected by the admin-only endpoint.
+            case "admin" -> access.staff(course, actor, false);
             default -> throw new IllegalArgumentException("Attendance role");
         }
         return db.sql("""
-                SELECT u.id,u.full_name,COALESCE(a.status,'UNMARKED')
+                SELECT u.id,u.full_name,IF(?,u.email,NULL),COALESCE(a.status,'UNMARKED')
                 FROM enrollments e JOIN users u ON u.id=e.student_id AND u.status='ACTIVE'
                 LEFT JOIN attendance_records a ON a.student_id=u.id AND a.lecture_id=?
                 WHERE e.course_id=? AND e.revoked_at IS NULL AND (? OR u.id=?)
                 ORDER BY u.id LIMIT 2000
-                """).params(lecture, course, !scope.equals("student"), actor)
-                .query((row, index) -> new Mark(row.getLong(1),row.getString(2),row.getString(3))).list();
+                """).params(!scope.equals("student"), lecture, course, !scope.equals("student"), actor)
+                .query((row, index) -> new Mark(row.getLong(1),row.getString(2),row.getString(3),row.getString(4))).list();
     }
 
     @Transactional
@@ -300,8 +308,10 @@ public class AttendanceService {
 
     private List<Row> rows(long id) {
         return db.sql("""
-                SELECT sheet_row,identifier,student_id,previous_status,proposed,resolution,issue,expected_version
-                FROM attendance_import_rows WHERE import_id=? ORDER BY sheet_row
+                SELECT r.sheet_row,COALESCE(u.email,r.identifier),r.student_id,r.previous_status,r.proposed,
+                    r.resolution,r.issue,r.expected_version
+                FROM attendance_import_rows r LEFT JOIN users u ON u.id=r.student_id
+                WHERE r.import_id=? ORDER BY r.sheet_row
                 """).param(id).query((row, index) -> new Row(row.getInt(1),row.getString(2),row.getObject(3,Long.class),
                 row.getString(4),row.getString(5),row.getString(6),row.getString(7),row.getLong(8))).list();
     }
@@ -314,7 +324,7 @@ public class AttendanceService {
     }
 
     private void check(long course, long lecture, long teacher) {
-        access.teacher(course, teacher);
+        access.staff(course, teacher, true);
         lectures.requireLecture(course, lecture);
     }
 

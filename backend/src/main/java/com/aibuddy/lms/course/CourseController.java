@@ -118,31 +118,64 @@ class CourseController {
     @PostMapping(path="/admin/courses", consumes=MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     Course create(@AuthenticationPrincipal SessionIdentity admin, @Valid @RequestBody Input input) {
-        return courses.create(admin.id(), input, null);
+        return courses.create(admin.id(), input, null, null);
     }
 
     @PutMapping(path="/admin/courses/{id}", consumes=MediaType.APPLICATION_JSON_VALUE)
     Course edit(@AuthenticationPrincipal SessionIdentity admin, @PathVariable long id,
                 @Valid @RequestBody Edit edit) {
-        return courses.edit(admin.id(), id, edit.version(), edit.course(), null, false);
+        return courses.edit(admin.id(), id, edit.version(), edit.course(), null, false, null, false);
     }
 
     @PostMapping(path="/admin/courses", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    Course createWithThumbnail(@AuthenticationPrincipal SessionIdentity admin,
-                               @RequestPart("course") @Valid Input input, @RequestPart("thumbnail") MultipartFile image) {
-        return courses.create(admin.id(),input,thumbnail(image));
+    Course createWithFiles(@AuthenticationPrincipal SessionIdentity admin, @RequestPart("course") @Valid Input input,
+                           @RequestPart(value="thumbnail",required=false) MultipartFile image,
+                           @RequestPart(value="curriculum",required=false) MultipartFile curriculum) {
+        return courses.create(admin.id(),input,image==null ? null : thumbnail(image),curriculumPdf(curriculum));
     }
 
     @PutMapping(path="/admin/courses/{id}", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
-    Course editWithThumbnail(@AuthenticationPrincipal SessionIdentity admin,@PathVariable long id,
+    Course editWithFiles(@AuthenticationPrincipal SessionIdentity admin,@PathVariable long id,
                              @RequestPart("edit") @Valid Edit edit,
                              @RequestPart(value="thumbnail",required=false) MultipartFile image,
-                             @RequestParam(defaultValue="false") boolean removeThumbnail) {
+                             @RequestParam(defaultValue="false") boolean removeThumbnail,
+                             @RequestPart(value="curriculum",required=false) MultipartFile curriculum,
+                             @RequestParam(defaultValue="false") boolean removeCurriculum) {
         if (image != null && removeThumbnail) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a replacement or remove the thumbnail.");
         }
-        return courses.edit(admin.id(),id,edit.version(),edit.course(),image==null ? null : thumbnail(image),removeThumbnail);
+        if (curriculum != null && removeCurriculum) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a replacement or remove the curriculum.");
+        }
+        return courses.edit(admin.id(),id,edit.version(),edit.course(),image==null ? null : thumbnail(image),removeThumbnail,
+                curriculumPdf(curriculum),removeCurriculum);
+    }
+
+    @GetMapping("/{role:admin|teacher|student}/courses/{id}/curriculum")
+    ResponseEntity<byte[]> curriculum(@PathVariable String role,@PathVariable long id,
+                                      @AuthenticationPrincipal SessionIdentity actor) {
+        var scope = Scope.valueOf(role.toUpperCase(java.util.Locale.ROOT));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
+                .header("Content-Disposition", "attachment; filename=course-curriculum.pdf")
+                .body(courses.curriculum(scope, actor.id(), id));
+    }
+
+    private static byte[] curriculumPdf(MultipartFile file) {
+        if (file == null) return null;
+        if (!file.isEmpty() && file.getSize() <= 2 * 1024 * 1024) {
+            try {
+                byte[] bytes = file.getBytes();
+                try (var document = org.apache.pdfbox.Loader.loadPDF(bytes)) {
+                    if (!document.isEncrypted() && document.getNumberOfPages() > 0 && document.getNumberOfPages() <= 100) {
+                        return bytes;
+                    }
+                }
+            } catch (java.io.IOException | IllegalArgumentException invalid) {
+                // Return the same validation response for invalid and unsupported files.
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an unencrypted PDF up to 2 MiB and 100 pages.");
     }
 
     @GetMapping(path="/courses/{id}/thumbnail", produces=MediaType.IMAGE_JPEG_VALUE)

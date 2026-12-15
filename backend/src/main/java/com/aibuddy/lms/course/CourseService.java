@@ -40,6 +40,16 @@ public class CourseService {
             (SELECT COUNT(*) FROM enrollments e JOIN users u ON u.id = e.student_id
               WHERE e.course_id = c.id AND e.revoked_at IS NULL AND u.status = 'ACTIVE')
             """;
+    private static final String STUDENT_COURSE_COUNT = """
+            (SELECT COUNT(*) FROM enrollments e
+             JOIN courses c ON c.id=e.course_id AND c.status='PUBLISHED'
+             WHERE e.student_id=u.id AND e.revoked_at IS NULL)
+            """;
+    private static final String TEACHER_COURSE_COUNT = """
+            (SELECT COUNT(*) FROM teacher_courses t
+             JOIN courses c ON c.id=t.course_id AND c.status<>'ARCHIVED'
+             WHERE t.teacher_id=u.id AND t.revoked_at IS NULL)
+            """;
     private final JdbcClient db;
     private final CourseNotifications notifications;
 
@@ -94,7 +104,7 @@ public class CourseService {
         var spec = db.sql("""
                 SELECT c.id,c.code,c.title,c.description,c.category,c.cover,c.status,c.enrollment_open,c.version,
                     c.criteria_configured,c.assignment_completion,c.quiz_completion,c.video_completion,c.live_attendance,
-                    c.thumbnail IS NOT NULL AS custom_thumbnail,
+                    c.thumbnail IS NOT NULL AS custom_thumbnail,c.curriculum_pdf IS NOT NULL AS has_curriculum,
                 """ + count + " AS enrolled_count, " + enrolled
                 + " AS enrolled FROM courses c WHERE c.deleted_at IS NULL AND " + rule + " " + suffix);
         if (scope == Scope.STUDENT || scope == Scope.TEACHER || (scope == Scope.PUBLIC && actor != null)) {
@@ -111,11 +121,11 @@ public class CourseService {
                 row.getBoolean("criteria_configured") ? new Criteria(
                         row.getObject("assignment_completion", Integer.class), row.getObject("quiz_completion", Integer.class),
                         row.getObject("video_completion", Integer.class), row.getObject("live_attendance", Integer.class)) : null,
-                row.getBoolean("custom_thumbnail"));
+                row.getBoolean("custom_thumbnail"), row.getBoolean("has_curriculum"));
     }
 
     @Transactional
-    public Course create(long actor, Input input, byte[] thumbnail) {
+    public Course create(long actor, Input input, byte[] thumbnail, byte[] curriculum) {
         var key = new GeneratedKeyHolder();
         try {
             fields(db.sql("""
@@ -128,12 +138,14 @@ public class CourseService {
         long id = key.getKey().longValue();
         saveCriteria(id, input.certificateCriteria());
         updateThumbnail(id,thumbnail,false);
+        updateCurriculum(id,curriculum,false);
         audit(id, actor, null, "COURSE_CREATED");
         return detail(Scope.ADMIN, actor, id);
     }
 
     @Transactional
-    public Course edit(long actor, long id, long version, Input input, byte[] thumbnail, boolean removeThumbnail) {
+    public Course edit(long actor, long id, long version, Input input, byte[] thumbnail, boolean removeThumbnail,
+                       byte[] curriculum, boolean removeCurriculum) {
         State previous = lockCourse(id);
         if (previous == State.ARCHIVED) throw conflict("Archived courses cannot be edited.");
         if (previous == State.PUBLISHED && input.status() == EditableState.DRAFT) {
@@ -151,6 +163,7 @@ public class CourseService {
         }
         saveCriteria(id, input.certificateCriteria());
         updateThumbnail(id,thumbnail,removeThumbnail);
+        updateCurriculum(id,curriculum,removeCurriculum);
         audit(id, actor, null, "COURSE_UPDATED");
         return detail(Scope.ADMIN, actor, id);
     }
@@ -200,6 +213,19 @@ public class CourseService {
                 .param("thumbnail",thumbnail,Types.BLOB).update();
     }
 
+    @Transactional(readOnly = true)
+    public byte[] curriculum(Scope scope, long actor, long id) {
+        detail(scope, actor, id);
+        return db.sql("SELECT curriculum_pdf FROM courses WHERE id=? AND curriculum_pdf IS NOT NULL").param(id)
+                .query((row, index) -> row.getBytes(1)).optional().orElseThrow(CourseService::notFound);
+    }
+
+    private void updateCurriculum(long id, byte[] pdf, boolean remove) {
+        if (pdf == null && !remove) return;
+        db.sql("UPDATE courses SET curriculum_pdf=:pdf WHERE id=:id").param("id",id)
+                .param("pdf",pdf,Types.BLOB).update();
+    }
+
     private void saveCriteria(long id, Criteria criteria) {
         if (criteria == null) return;
         db.sql("""
@@ -231,6 +257,7 @@ public class CourseService {
             return;
         }
         audit(courseId, actor, teacherId, enabled ? "TEACHER_ASSIGNED" : "TEACHER_REVOKED");
+        if (!enabled) notifications.courseAccessRevoked(teacherId,courseId,"Course teaching access revoked");
     }
 
     @Transactional
@@ -268,6 +295,7 @@ public class CourseService {
         if (db.sql("UPDATE enrollments " + update + " AND course_id = ? AND student_id = ?")
                 .params(courseId, studentId).update() == 1) {
             audit(courseId, actor, studentId, active ? "ENROLLMENT_RESTORED" : "ENROLLMENT_REVOKED");
+            if (!active) notifications.courseAccessRevoked(studentId,courseId,"Course enrollment revoked");
         }
     }
 
@@ -322,9 +350,9 @@ public class CourseService {
 
     List<Person> students(long after, String query, String status) {
         return db.sql("""
-                SELECT u.id,u.full_name,u.email,u.status,(SELECT COUNT(*) FROM enrollments e
-                JOIN courses c ON c.id = e.course_id AND c.status = 'PUBLISHED'
-                WHERE e.student_id = u.id AND e.revoked_at IS NULL) AS course_count
+                SELECT u.id,u.full_name,u.email,u.status,
+                """ + STUDENT_COURSE_COUNT + """
+                AS course_count
                 FROM users u WHERE u.role = 'STUDENT' AND u.id > ? AND u.deleted_at IS NULL
                     AND (? = '' OR u.status = ?)
                     AND LOCATE(LOWER(?),LOWER(CONCAT_WS(' ',u.full_name,u.email,u.id)))>0
@@ -333,8 +361,11 @@ public class CourseService {
     }
 
     Person person(long id, String role) {
+        String count = role.equals("TEACHER") ? TEACHER_COURSE_COUNT : STUDENT_COURSE_COUNT;
         return db.sql("""
-                SELECT u.id,u.full_name,u.email,u.status,0 AS course_count FROM users u WHERE u.id = ? AND u.role = ? AND u.deleted_at IS NULL
+                SELECT u.id,u.full_name,u.email,u.status,
+                """ + count + """
+                AS course_count FROM users u WHERE u.id=? AND u.role=? AND u.deleted_at IS NULL
                 """).params(id, role).query(CourseService::person).optional().orElseThrow(CourseService::notFound);
     }
 
@@ -370,9 +401,9 @@ public class CourseService {
                     count("SELECT COUNT(*) FROM users WHERE role='STUDENT' AND status='ACTIVE'"),
                     count("SELECT COUNT(*) FROM users WHERE role='TEACHER' AND status='ACTIVE'"),
                     sample, db.sql("""
-                        SELECT u.id,u.full_name,NULL AS email,u.status,(SELECT COUNT(*) FROM teacher_courses t
-                            JOIN courses c ON c.id=t.course_id AND c.status<>'ARCHIVED'
-                            WHERE t.teacher_id=u.id AND t.revoked_at IS NULL) AS course_count
+                        SELECT u.id,u.full_name,NULL AS email,u.status,
+                        """ + TEACHER_COURSE_COUNT + """
+                        AS course_count
                         FROM users u WHERE u.role='TEACHER' AND u.status<>'DISABLED' AND u.deleted_at IS NULL ORDER BY u.id DESC LIMIT 3
                         """).query(CourseService::person).list(),
                     db.sql("""

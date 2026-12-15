@@ -43,7 +43,7 @@ export function AuthForm({ children, label, onSubmit }: Props) {
   );
 }
 
-class InputError extends Error {}
+export class InputError extends Error {}
 
 export function confirmedPassword(fields: FormData): string {
   const password = String(fields.get('password') ?? '');
@@ -58,8 +58,12 @@ export function NameField() {
   return <label>Full name<input name="name" autoComplete="name" maxLength={120} required /></label>;
 }
 
-export function EmailField({ initial = '' }: { initial?: string }) {
+export const dottedEmailPattern = '[^@\\s]+@[^@\\s.]+(?:\\.[^@\\s.]+)+';
+export const dottedEmailHint = 'Enter an email with a dotted domain, such as name@example.com.';
+
+export function EmailField({ initial = '', newAddress = false }: { initial?: string; newAddress?: boolean }) {
   return <label>Email address<input name="email" type="email" autoComplete="email" defaultValue={initial}
+    pattern={newAddress ? dottedEmailPattern : undefined} title={newAddress ? dottedEmailHint : undefined}
     maxLength={254} required /></label>;
 }
 

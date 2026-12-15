@@ -4,9 +4,10 @@ import { homeFor, post, profilePhotoUrl } from '../identity/api';
 import type { Profile, Role } from '../identity/api';
 import logo from '../assets/ai-buddy-logo-transparent.png';
 import { NotificationBell } from './NotificationBell';
+import { MaintenanceNotice } from './MaintenancePages';
 import { ThemeToggle } from '../ThemeToggle';
 
-type NavItem = [label: string, icon: string, href?: string];
+type NavItem = [label: string, icon: string, href: string];
 const items: Record<Role, NavItem[]> = {
   STUDENT: [
     ['Overview', '⌂', '/student'], ['My courses', '◇', '/student/courses'], ['Live lectures', '◉', '/student/live'],
@@ -21,8 +22,9 @@ const items: Record<Role, NavItem[]> = {
   ],
   ADMIN: [
     ['Overview', '⌂', '/admin'], ['Teachers', '♙', '/admin/teachers'], ['Students', '◇', '/admin/students'],
-    ['Courses', '▤', '/admin/courses'], ['Enrollments', '✓', '/admin/enrollments'], ['Attendance', '▦', '/admin/attendance'], ['Reports', '▥'],
-    ['Certificates', '◇', '/admin/certificates'], ['Community reports', '☷', '/admin/community/reports'],
+    ['Courses', '▤', '/admin/courses'], ['Enrollments', '✓', '/admin/enrollments'], ['Attendance', '▦', '/admin/attendance'], ['Reports', '▥', '/admin/reports'],
+    ['Certificates', '◇', '/admin/certificates'],
+    ['Maintenance', '◷', '/admin/maintenance'], ['Administrators', '♙', '/admin/administrators'],
   ],
 };
 
@@ -35,6 +37,7 @@ export function WorkspaceShell({ profile, path, children }: {
 }) {
   const home = homeFor(profile.role);
   const searchPath = profile.role === 'STUDENT' ? '/student/explore' : `${home}/courses`;
+  const personDirectory = profile.role === 'STUDENT' ? '/student/teachers' : '/teacher/students';
   return <div className="workspace">
     <a className="skip-link" href="#workspace-main">Skip to content</a>
     <aside className="workspace-sidebar">
@@ -42,13 +45,11 @@ export function WorkspaceShell({ profile, path, children }: {
       <p className="workspace-name">{profile.role.toLowerCase()} workspace</p>
       <nav aria-label={`${profile.role.toLowerCase()} workspace`}>
         {items[profile.role].map(([label, icon, href]) => {
-          const active = href === path || (href !== home && href !== undefined && path.startsWith(href + '/'));
-          return href
-            ? <a className="workspace-nav-item" href={href} aria-current={active ? 'page' : undefined} key={label}>
-                <span aria-hidden="true">{icon}</span>{label}
-              </a>
-            : <span className="workspace-nav-item unavailable" key={label} aria-disabled="true"
-                title="Available in a later phase"><span aria-hidden="true">{icon}</span>{label}</span>;
+          const active = href === path || (href !== home && path.startsWith(href + '/'))
+            || (href === personDirectory && path.startsWith(home + '/people/'));
+          return <a className="workspace-nav-item" href={href} aria-current={active ? 'page' : undefined} key={label}>
+            <span aria-hidden="true">{icon}</span>{label}
+          </a>;
         })}
       </nav>
     </aside>
@@ -72,7 +73,7 @@ export function WorkspaceShell({ profile, path, children }: {
         </details>
       </header>
       <main id="workspace-main" className={path === home ? 'workspace-main' : 'workspace-main workspace-inner-page'}
-        tabIndex={-1}>{children}</main>
+        tabIndex={-1}><MaintenanceNotice dashboard={path === home} />{children}</main>
       {profile.role === 'STUDENT' && <a className="assistant-launcher" href="/student/assistant"
         aria-current={path === '/student/assistant' ? 'page' : undefined}>
         <span aria-hidden="true">✦</span> Ask AI Buddy

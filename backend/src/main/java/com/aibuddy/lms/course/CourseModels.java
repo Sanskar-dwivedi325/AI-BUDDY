@@ -26,7 +26,8 @@ final class CourseModels {
 
     record Course(long id, String code, String title, String description, String category,
                   Cover cover, State status, boolean enrollmentOpen, long version,
-                  Long enrolledCount, boolean enrolled, Criteria certificateCriteria, boolean customThumbnail) {}
+                  Long enrolledCount, boolean enrolled, Criteria certificateCriteria, boolean customThumbnail,
+                  boolean hasCurriculum) {}
 
     record Input(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_-]{1,23}") String code,
                  @NotBlank @Size(max = 160) String title,

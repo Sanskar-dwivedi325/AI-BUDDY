@@ -137,7 +137,9 @@ public class LiveLectures {
                 """).param("course", course).param("teacher", actor).param("title", input.title().strip())
                 .param("description", input.description().strip()).param("start", Timestamp.from(start))
                 .param("duration", input.durationMinutes()).param("join", join).update(key, "id");
-        notifications.students(course, "LECTURE_SCHEDULED", "Live lecture scheduled", input.title().strip(), "/live");
+        notifications.students(course,"LECTURE_SCHEDULED","Live lecture scheduled",
+                input.title().strip() + "\n" + start + " (UTC), " + input.durationMinutes() + " minutes",
+                "/live","lecture:" + key.getKey().longValue());
         return db.sql("SELECT * FROM live_lectures WHERE id=?").param(key.getKey().longValue())
                 .query(LiveLectures::view).single();
     }

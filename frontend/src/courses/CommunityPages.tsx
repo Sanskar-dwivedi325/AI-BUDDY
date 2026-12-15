@@ -1,15 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { post } from '../identity/api';
 import { CourseCards, Load, PageHeading, Paging } from './course-ui';
 import type { Course } from './course-ui';
-import { refreshNotificationBell } from './NotificationBell';
+import { noticeUpdate, refreshNotificationBell } from './NotificationBell';
 import inboxArtwork from '../assets/notification-inbox.png';
 
 type Scope = 'student' | 'teacher';
 type Thread = { id: number; title: string; body: string; author: string; createdAt: string };
 type Reply = { id: number; body: string; author: string; createdAt: string };
-type Report = { id: number; title: string; body: string; reason: string };
 type Message = { id: number; senderId: number; sender: string; body: string; createdAt: string };
 type Person = { id: number; name: string };
 type Notice = { id: number; label: string; courseTitle: string; detail: string | null;
@@ -96,8 +95,10 @@ export function CourseMessages({ scope, course }: { scope: Scope; course: string
   const base = `/${scope}/courses/${course}`;
   const path = `${base}/messages`;
   const peer = cursor('with');
-  const before = cursor('before');
+  const [before, setBefore] = useState(() => cursor('before'));
   const after = cursor('after');
+  const [draft, setDraft] = useState('');
+  const latest = before === '0';
   return <>
     <PageHeading title="Course messages" description="Private conversations are visible only to the two participants."><a href={base}>Back to course</a></PageHeading>
     <div className="message-workspace">
@@ -112,26 +113,48 @@ export function CourseMessages({ scope, course }: { scope: Scope; course: string
     </section>
     {peer === '0' ? <section className="workspace-panel empty-panel">
       <h2>Choose a contact</h2><p>Select a name to open a private course conversation.</p>
-    </section> : <Load<Message[]> endpoint={`${path}/${peer}?before=${before}`}>{(messages) =>
+    </section> : <Load<Message[]> endpoint={`${path}/${peer}?before=${before}`}
+      refreshEvent={latest ? noticeUpdate : undefined} refreshMs={latest ? 5_000 : undefined}
+      keepDataOnRefreshError>{(messages) =>
       <section className="workspace-panel message-conversation">
         <h2>Private conversation</h2>
         {query.get('from') !== 'notification' && before === '0' && messages.length > 0
           && <ConversationReceipt endpoint={`${path}/${peer}/read`} through={messages[0].id} />}
-        {!messages.length ? <p>No messages on this page.</p> : <ul className="message-list">{messages.slice().reverse().map((msg) =>
-        <li key={msg.id} data-outgoing={String(msg.senderId) !== peer}>
-          <strong>{msg.sender}</strong> · <time dateTime={msg.createdAt}>{new Date(msg.createdAt).toLocaleString()}</time>
-          <p className="course-description">{msg.body}</p>
-        </li>)}</ul>}
+        <ConversationMessages messages={messages} peer={peer} latest={latest} />
         <Paging previous={before !== '0' ? `${path}?with=${peer}` : undefined}
           next={messages.length === 50 ? `${path}?with=${peer}&before=${messages.at(-1)!.id}` : undefined} />
         <AuthForm label="Send message" onSubmit={async (fields) => {
           await post(`${path}/${peer}`, { body: fields.get('message') });
-          location.assign(`${path}?with=${peer}`);
-        }}><label>Message<textarea name="message" maxLength={4000} required /></label></AuthForm>
+          setDraft('');
+          if (latest) window.dispatchEvent(new Event(noticeUpdate));
+          else {
+            history.replaceState(null, '', `${path}?with=${peer}`);
+            setBefore('0');
+          }
+        }}><label>Message<textarea name="message" value={draft} onChange={event => setDraft(event.target.value)}
+          maxLength={4000} required /></label></AuthForm>
       </section>}
     </Load>}
     </div>
   </>;
+}
+
+function ConversationMessages({ messages, peer, latest }: { messages: Message[]; peer: string; latest: boolean }) {
+  const list = useRef<HTMLUListElement>(null);
+  const follow = useRef(true);
+  const newest = messages[0]?.id;
+  useEffect(() => {
+    const element = list.current;
+    if (latest && element && follow.current) element.scrollTop = element.scrollHeight;
+  }, [latest, newest]);
+  if (!messages.length) return <p>No messages on this page.</p>;
+  return <ul ref={list} className="message-list" role="log" aria-label="Conversation messages" onScroll={event => {
+    const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+    follow.current = scrollHeight - scrollTop - clientHeight < 48;
+  }}>{messages.slice().reverse().map(msg => <li key={msg.id} data-outgoing={String(msg.senderId) !== peer}>
+    <strong>{msg.sender}</strong> · <time dateTime={msg.createdAt}>{new Date(msg.createdAt).toLocaleString()}</time>
+    <p className="course-description">{msg.body}</p>
+  </li>)}</ul>;
 }
 
 function ConversationReceipt({ endpoint, through }: { endpoint: string; through: number }) {
@@ -146,14 +169,15 @@ function ConversationReceipt({ endpoint, through }: { endpoint: string; through:
 export function Notifications() {
   const before = cursor('before');
   return <>
-    <PageHeading title="Notifications" description="Course updates and messages from the past month.">
+    <PageHeading title="Notifications" description="Recent course updates, messages and maintenance notices.">
       <img className="inbox-art" src={inboxArtwork} width={640} height={320} alt="" />
     </PageHeading>
-    <Load<Notice[]> endpoint={`/notifications?before=${before}`}>{(items) => <section className="workspace-panel">
+    <Load<Notice[]> endpoint={`/notifications?before=${before}`} refreshMs={30_000} refreshEvent={noticeUpdate}>
+      {(items) => <section className="workspace-panel">
       {!items.length ? <div className="empty-panel">
         <h2>{before === '0' ? 'No notifications yet' : 'No older notifications'}</h2>
         {before === '0' && <p>New course messages and updates will appear here.</p>}
-      </div> : <ul className="notice-list">{items.map((item) => <NotificationRow key={item.id} item={item} />)}</ul>}
+      </div> : <ul className="notice-list">{items.map((item) => <NotificationRow key={`${item.id}:${item.read}`} item={item} />)}</ul>}
       <Paging previous={before !== '0' ? '/notifications' : undefined}
         next={items.length === 30 ? `/notifications?before=${items.at(-1)!.id}` : undefined} />
     </section>}</Load>
@@ -165,9 +189,9 @@ function NotificationRow({ item }: { item: Notice }) {
   const [openError, setOpenError] = useState('');
   const destination = new URL(item.target, location.origin);
   if (destination.pathname.endsWith('/messages')) destination.searchParams.set('from', 'notification');
-  async function markRead() {
-    await post(`/notifications/${item.id}/read`);
-    setRead(true);
+  async function markRead(value = true) {
+    await post(`/notifications/${item.id}/${value ? 'read' : 'unread'}`);
+    setRead(value);
     refreshNotificationBell();
   }
 
@@ -198,33 +222,9 @@ function NotificationRow({ item }: { item: Notice }) {
         {item.preview && <p className="course-description">{item.preview}</p>}
         <p className="muted notice-time"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(undefined,
           { dateStyle: 'medium', timeStyle: 'short' })}</time></p>
-        {!read && <AuthForm label="Mark as read" onSubmit={markRead} />}
+        <AuthForm label={read ? 'Mark as unread' : 'Mark as read'} onSubmit={() => markRead(!read)} />
         {openError && <p role="alert" className="form-error">{openError}</p>}
       </li>;
-}
-
-export function CommunityReports() {
-  const before = cursor('before');
-  return <>
-    <PageHeading title="Community reports" />
-    <Load<Report[]> endpoint={`/admin/community/reports?before=${before}`}>{(items) => <>
-      {!items.length ? <p className="workspace-panel">No unresolved reports on this page.</p> : items.map((item) =>
-        <section className="workspace-panel edit-panel" key={item.id}>
-          <h2>{item.title}</h2><p className="course-description">{item.body}</p><p>Reported reason: {item.reason}</p>
-          <AuthForm label="Save decision" onSubmit={async (fields) => {
-            await post(`/admin/community/reports/${item.id}/decision`, {
-              hide: fields.get('decision') === 'hide', reason: fields.get('reason'),
-            });
-            location.reload();
-          }}>
-            <label>Decision<select name="decision"><option value="keep">Keep visible</option><option value="hide">Hide thread</option></select></label>
-            <label>Moderator note<textarea name="reason" maxLength={1000} required /></label>
-          </AuthForm>
-        </section>)}
-      <Paging previous={before !== '0' ? '/admin/community/reports' : undefined}
-        next={items.length === 30 ? `/admin/community/reports?before=${items.at(-1)!.id}` : undefined} />
-    </>}</Load>
-  </>;
 }
 
 export function CourseAssistant({ course }: { course: string }) {

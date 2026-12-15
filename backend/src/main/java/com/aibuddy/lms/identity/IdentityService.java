@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.aibuddy.lms.community.CourseNotifications;
 
 import static com.aibuddy.lms.identity.IdentityStore.Purpose;
 import static com.aibuddy.lms.identity.IdentityStore.Role;
@@ -31,13 +32,16 @@ class IdentityService {
     private final IdentityStore store;
     private final PasswordEncoder passwords;
     private final ApplicationEventPublisher events;
+    private final CourseNotifications notifications;
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
 
-    IdentityService(IdentityStore store, PasswordEncoder passwords, ApplicationEventPublisher events) {
+    IdentityService(IdentityStore store, PasswordEncoder passwords, ApplicationEventPublisher events,
+                    CourseNotifications notifications) {
         this.store = store;
         this.passwords = passwords;
         this.events = events;
+        this.notifications = notifications;
         this.dummyHash = passwords.encode(randomToken());
     }
 
@@ -114,11 +118,12 @@ class IdentityService {
 
     @Transactional
     public void resendAdminInvite(long issuer, long id, String temporary) {
-        requireActiveAdmin(issuer);
+        Account account = managedAdministrator(issuer, id);
         IdentityRules.checkPassword(temporary);
-        var account = store.lockById(id).filter(user -> user.role() == Role.ADMIN && user.status() == Status.PENDING)
-                .orElseThrow(() -> new IdentityProblem(HttpStatus.NOT_FOUND, "INVITATION_NOT_FOUND",
-                        "No pending invitation for that administrator."));
+        if (account.status() != Status.PENDING) {
+            throw new IdentityProblem(HttpStatus.NOT_FOUND, "INVITATION_NOT_FOUND",
+                    "No pending invitation for that administrator.");
+        }
         store.replacePendingPassword(id, passwords.encode(temporary));
         issueAdminInvitation(account, temporary);
         store.audit(issuer, id, "ADMIN_REINVITED");
@@ -141,19 +146,68 @@ class IdentityService {
 
     @Transactional
     public void removeAdmin(long issuer, long id) {
-        long owner = store.lockOwnerId().orElse(0L);
-        if (issuer != owner || id == owner) {
-            throw new IdentityProblem(HttpStatus.FORBIDDEN, "OWNER_REQUIRED",
-                    "Only the owner can remove another administrator. The owner cannot be removed.");
-        }
-        requireActiveAdmin(issuer);
-        Account account = store.lockById(id).filter(user -> user.role() == Role.ADMIN)
-                .orElseThrow(() -> new IdentityProblem(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND",
-                        "No manageable administrator found."));
+        Account account = managedAdministrator(issuer, id);
         if (account.status() != Status.DISABLED) {
+            notifications.accessChanged(id,"Administrator access revoked",
+                    "Your AI Buddy administrator access has been revoked. Contact the institution if you have questions.","/contact");
             store.disable(id);
             store.audit(issuer, id, "ADMIN_REMOVED");
         }
+    }
+
+    @Transactional
+    public void enableAdmin(long issuer, long id) {
+        if (managedAdministrator(issuer, id).status() != Status.DISABLED) return;
+        if (store.enable(id) == Status.ACTIVE) {
+            notifications.accessChanged(id, "AI Buddy administrator access restored",
+                    "Your account has been re-enabled. You can sign in again.", "/login");
+        }
+        store.audit(issuer, id, "ADMIN_ENABLED");
+    }
+
+    @Transactional
+    public void deleteAdmin(long issuer, long id) {
+        managedAdministrator(issuer, id);
+        notifications.accessChanged(id, "AI Buddy administrator account deleted",
+                "Your account has been deleted. Contact the institution if you have questions.", "/contact");
+        store.deleteAccount(id);
+        store.audit(issuer, id, "ADMIN_DELETED");
+    }
+
+    @Transactional
+    public IdentityStore.ContactProfile administratorProfile(long issuer, long id) {
+        managedAdministrator(issuer, id);
+        return store.administratorProfile(id).orElseThrow(IdentityService::missingManagedAccount);
+    }
+
+    @Transactional
+    public void editAdministrator(long issuer, long id, String name, String phone, String country, String contactEmail) {
+        var previous = administratorProfile(issuer, id);
+        store.editManagedProfile(id, name.strip(), ProfileContact.phone(phone, country, previous.phone()),
+                optional(contactEmail));
+        store.audit(issuer, id, "ADMIN_PROFILE_EDITED");
+    }
+
+    @Transactional
+    public void transferOwner(long issuer, long id, String password) {
+        Account next = managedAdministrator(issuer, id);
+        verifyOwnerPassword(store.lockById(issuer).orElseThrow(), password);
+        if (next.status() != Status.ACTIVE) {
+            throw new IdentityProblem(HttpStatus.BAD_REQUEST, "ADMIN_REQUIRED", "The new super admin must be active.");
+        }
+        store.designateOwner(id);
+        store.audit(issuer, id, "ADMIN_OWNERSHIP_TRANSFERRED");
+    }
+
+    private Account managedAdministrator(long issuer, long id) {
+        long owner = store.lockOwnerId().orElse(0L);
+        if (issuer != owner || id == owner) {
+            throw new IdentityProblem(HttpStatus.FORBIDDEN, "OWNER_REQUIRED",
+                    "Only the super admin can manage another administrator. The super admin is protected.");
+        }
+        requireActiveAdmin(issuer);
+        return store.lockById(id).filter(user -> user.role() == Role.ADMIN)
+                .orElseThrow(IdentityService::missingManagedAccount);
     }
 
     private void requireActiveAdmin(long id) {
@@ -215,6 +269,8 @@ class IdentityService {
         requireActiveAdmin(adminId);
         Account account = managedAccount(subjectId);
         if (account.status() != Status.DISABLED) {
+            notifications.accessChanged(subjectId,"Account access revoked",
+                    "Your AI Buddy access has been disabled. Contact the institution if you have questions.","/contact");
             store.disable(subjectId);
             store.audit(adminId, subjectId, "ACCOUNT_DEACTIVATED");
         }
@@ -227,6 +283,9 @@ class IdentityService {
         if (account.status() != Status.DISABLED) return;
         if (store.enable(subject) == Status.PENDING) {
             issue(account, account.role() == Role.TEACHER ? Purpose.INVITE : Purpose.VERIFY);
+        } else {
+            notifications.accessChanged(subject,"AI Buddy account access restored",
+                    "Your account has been re-enabled. You can sign in again.","/login");
         }
         store.audit(admin, subject, "ACCOUNT_ENABLED");
     }
@@ -235,15 +294,19 @@ class IdentityService {
     public void deleteAccount(long admin, long subject) {
         requireActiveAdmin(admin);
         managedAccount(subject);
+        notifications.accessChanged(subject,"AI Buddy account deleted",
+                "Your account has been deleted. Contact the institution if you have questions.","/contact");
         store.deleteAccount(subject);
         store.audit(admin, subject, "ACCOUNT_DELETED");
     }
 
     @Transactional
-    public void editManagedProfile(long admin, long subject, String name, String phone, String email) {
+    public void editManagedProfile(long admin, long subject, String name, String phone, String country, String email) {
         requireActiveAdmin(admin);
         managedAccount(subject);
-        store.editManagedProfile(subject, name.strip(), optional(phone), optional(email));
+        var previous = store.managedProfile(subject).orElseThrow(IdentityService::missingManagedAccount);
+        store.editManagedProfile(subject, name.strip(), ProfileContact.phone(phone, country, previous.phone()),
+                optional(email));
         store.audit(admin, subject, "ACCOUNT_PROFILE_EDITED");
     }
 
@@ -276,15 +339,19 @@ class IdentityService {
         long ownerId = store.lockOwnerId().orElseThrow(() -> new IdentityProblem(HttpStatus.CONFLICT,
                 "OWNER_NOT_FOUND", "Bootstrap the first administrator before transferring ownership."));
         Account current = store.lockById(ownerId).orElseThrow();
-        if (!IdentityRules.fitsBcrypt(currentPassword) || !passwords.matches(currentPassword, current.passwordHash())) {
-            throw new IdentityProblem(HttpStatus.FORBIDDEN, "CURRENT_PASSWORD", "Current owner password is incorrect.");
-        }
+        verifyOwnerPassword(current, currentPassword);
         Account next = store.lockByEmail(email).filter(user -> user.role() == Role.ADMIN && user.status() == Status.ACTIVE)
                 .orElseThrow(() -> new IdentityProblem(HttpStatus.BAD_REQUEST, "ADMIN_REQUIRED",
                         "The new owner must be an active administrator."));
         if (next.id() != ownerId) {
             store.designateOwner(next.id());
             store.audit(ownerId, next.id(), "ADMIN_OWNERSHIP_TRANSFERRED");
+        }
+    }
+
+    private void verifyOwnerPassword(Account current, String password) {
+        if (!IdentityRules.fitsBcrypt(password) || !passwords.matches(password, current.passwordHash())) {
+            throw new IdentityProblem(HttpStatus.FORBIDDEN, "CURRENT_PASSWORD", "Current super admin password is incorrect.");
         }
     }
 

@@ -94,6 +94,24 @@ public class PrivateStorage {
         }
     }
 
+    public byte[] readSmallPdf(String key) {
+        connect();
+        int limit = 8 * 1024 * 1024;
+        try (var response = client.getObject(request -> request.bucket(bucket).key(key))) {
+            if (response.response().contentLength() > limit) throw unavailable();
+            byte[] pdf = response.readNBytes(limit + 1);
+            if (pdf.length > limit) throw unavailable();
+            return pdf;
+        } catch (S3Exception error) {
+            if (error.statusCode() == 404) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND,"The issued certificate file is unavailable.");
+            }
+            throw unavailable();
+        } catch (IOException error) {
+            throw unavailable();
+        }
+    }
+
     void download(String key, Path destination, long expectedBytes) throws IOException {
         connect();
         try (var response = client.getObject(request -> request.bucket(bucket).key(key));

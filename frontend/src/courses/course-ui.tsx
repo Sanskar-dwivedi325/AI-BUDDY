@@ -26,6 +26,7 @@ export type Course = {
   enrolled: boolean;
   certificateCriteria?: Criteria | null;
   customThumbnail?: boolean;
+  hasCurriculum?: boolean;
 };
 
 export type Person = { id: number; name: string; email: string | null; status: string; courseCount: number };
@@ -41,11 +42,13 @@ export function Cover({ course, className, role }: {
   return <img src={image} alt="" className={className} />;
 }
 
-export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs }: {
+export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs, refreshEvent, keepDataOnRefreshError }: {
   endpoint: string;
   children: (data: T) => ReactNode;
   loading?: string;
   refreshMs?: number;
+  refreshEvent?: string;
+  keepDataOnRefreshError?: boolean;
 }) {
   const [result, setResult] = useState<{ endpoint: string; data?: T; error?: Error }>();
   const [attempt, setAttempt] = useState(0);
@@ -54,22 +57,30 @@ export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs 
     void get<T>(endpoint).then((data) => {
       if (current) setResult({ endpoint, data });
     }).catch((failure: unknown) => {
-      if (current) setResult({ endpoint, error: failure instanceof Error ? failure : new Error() });
+      if (!current) return;
+      const error = failure instanceof Error ? failure : new Error();
+      const accessDenied = error instanceof ApiError && [401, 403, 404].includes(error.status);
+      setResult(previous => keepDataOnRefreshError && !accessDenied && previous?.endpoint === endpoint
+        && previous.data !== undefined ? previous : { endpoint, error });
     });
     return () => { current = false; };
-  }, [endpoint, attempt]);
+  }, [endpoint, attempt, keepDataOnRefreshError]);
   useEffect(() => {
-    if (!refreshMs) return;
+    if (!refreshMs && !refreshEvent) return;
     function refresh() {
       if (!document.hidden) setAttempt((value) => value + 1);
     }
-    const timer = window.setInterval(refresh, refreshMs);
+    const timer = refreshMs ? window.setInterval(refresh, refreshMs) : undefined;
+    if (refreshEvent) window.addEventListener(refreshEvent, refresh);
     window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearInterval(timer);
+      if (refreshEvent) window.removeEventListener(refreshEvent, refresh);
       window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
     };
-  }, [refreshMs]);
+  }, [refreshMs, refreshEvent]);
 
   if (!result || result.endpoint !== endpoint) return <p role="status" className="workspace-panel">{loading}</p>;
   if (result.error) {

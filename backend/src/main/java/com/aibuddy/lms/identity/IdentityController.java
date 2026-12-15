@@ -52,7 +52,7 @@ class IdentityController {
     private static final String TOKEN_PATTERN = "[A-Za-z0-9_-]{43}";
 
     record Registration(@NotBlank @Size(max = 120) String name,
-                        @NotBlank @Email @Size(max = 254) String email,
+                        @NotBlank @Email @jakarta.validation.constraints.Pattern(regexp=IdentityRules.DOTTED_EMAIL) @Size(max = 254) String email,
                         @NotBlank @Size(max = 72) String password, @AssertTrue boolean acceptedTerms) {}
     record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 72) String password) {}
     record EmailRequest(@NotBlank @Email @Size(max = 254) String email) {}
@@ -61,10 +61,13 @@ class IdentityController {
                          @NotBlank @Size(max = 72) String password) {}
     record ChangePassword(@NotBlank @Size(max = 72) String currentPassword,
                           @NotBlank @Size(max = 72) String newPassword) {}
-    record Invitation(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email) {}
-    record AdminInvitation(@NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email,
+    record Invitation(@NotBlank @Size(max = 120) String name,
+                      @NotBlank @Email @jakarta.validation.constraints.Pattern(regexp=IdentityRules.DOTTED_EMAIL) @Size(max = 254) String email) {}
+    record AdminInvitation(@NotBlank @Size(max = 120) String name,
+                           @NotBlank @Email @jakarta.validation.constraints.Pattern(regexp=IdentityRules.DOTTED_EMAIL) @Size(max = 254) String email,
                            @NotBlank @Size(max = 72) String temporaryPassword) {}
     record AdminResend(@NotBlank @Size(max = 72) String temporaryPassword) {}
+    record OwnershipTransfer(@NotBlank @Size(max = 72) String currentPassword) {}
     record AdminActivation(@NotBlank @Pattern(regexp = TOKEN_PATTERN) String token,
                            @NotBlank @Size(max = 72) String temporaryPassword,
                            @NotBlank @Size(max = 72) String password) {}
@@ -263,9 +266,44 @@ class IdentityController {
         identities.removeAdmin(admin.id(), id);
     }
 
+    @PostMapping("/admin/administrators/{id}/enable")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void enableAdmin(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        identities.enableAdmin(admin.id(), id);
+    }
+
+    @DeleteMapping("/admin/administrators/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteAdmin(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        identities.deleteAdmin(admin.id(), id);
+    }
+
+    @GetMapping("/admin/administrators/{id}/profile")
+    IdentityStore.ContactProfile administratorProfile(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin) {
+        return identities.administratorProfile(admin.id(), id);
+    }
+
+    @PutMapping("/admin/administrators/{id}/profile")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void editAdministrator(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin,
+                           @Valid @RequestBody ManagedProfile profile) {
+        identities.editAdministrator(admin.id(), id, profile.name(), profile.phone(), profile.phoneCountry(),
+                profile.contactEmail());
+    }
+
+    @PostMapping("/admin/administrators/{id}/transfer-ownership")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void transferOwnership(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin,
+                           @Valid @RequestBody OwnershipTransfer body, HttpServletRequest request) {
+        limits.check("transfer-admin-ownership", request.getRemoteAddr(), admin.email(), 30, 10);
+        identities.transferOwner(admin.id(), id, body.currentPassword());
+    }
+
     record ManagedProfile(@jakarta.validation.constraints.NotBlank @Size(max=120) String name,
-                          @jakarta.validation.constraints.Pattern(regexp="(?:\\+?[0-9][0-9 ()-]{2,31})?") String phone,
-                          @jakarta.validation.constraints.Email @Size(max=254) String contactEmail) {}
+                          @Size(max=32) String phone,
+                          @jakarta.validation.constraints.Pattern(regexp="[A-Z]{2}|") String phoneCountry,
+                          @Email @jakarta.validation.constraints.Pattern(regexp=IdentityRules.DOTTED_EMAIL)
+                          @Size(max=254) String contactEmail) {}
 
     @GetMapping("/admin/users/{id}/profile")
     IdentityStore.ContactProfile managedProfile(@PathVariable long id) {
@@ -276,7 +314,8 @@ class IdentityController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void editManagedProfile(@PathVariable long id, @AuthenticationPrincipal SessionIdentity admin,
                             @Valid @RequestBody ManagedProfile profile) {
-        identities.editManagedProfile(admin.id(), id, profile.name(), profile.phone(), profile.contactEmail());
+        identities.editManagedProfile(admin.id(), id, profile.name(), profile.phone(), profile.phoneCountry(),
+                profile.contactEmail());
     }
 
     @GetMapping("/admin/users/{id}/audit")
@@ -305,7 +344,26 @@ class IdentityController {
 
 @RestControllerAdvice(assignableTypes = {IdentityController.class, ProfileController.class})
 class IdentityErrors {
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ProblemDetail invalidFields(MethodArgumentNotValidException failure) {
+        if (failure.getBindingResult().hasFieldErrors("contactEmail")) {
+            return problem(new IdentityProblem(HttpStatus.BAD_REQUEST, "INVALID_PROFILE_EMAIL",
+                    "Enter a valid contact email with a dotted domain, such as name@example.com."));
+        }
+        if (failure.getBindingResult().getFieldErrors("email").stream()
+                .anyMatch(error -> "Pattern".equals(error.getCode()))) {
+            return problem(new IdentityProblem(HttpStatus.BAD_REQUEST,"INVALID_EMAIL",
+                    "Enter a valid email with a dotted domain, such as name@example.com."));
+        }
+        if (failure.getBindingResult().hasFieldErrors("phone")
+                || failure.getBindingResult().hasFieldErrors("phoneCountry")) {
+            return problem(new IdentityProblem(HttpStatus.BAD_REQUEST, "INVALID_PROFILE_PHONE",
+                    "Enter a valid phone number for the selected country."));
+        }
+        return invalidInput();
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail invalidInput() {
         // Do not surface or log rejected field values: identity requests may contain a password or a token.
         return problem(new IdentityProblem(HttpStatus.BAD_REQUEST, "INVALID_INPUT",

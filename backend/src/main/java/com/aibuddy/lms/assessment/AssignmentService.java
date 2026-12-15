@@ -5,6 +5,7 @@ import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -29,25 +30,29 @@ import com.aibuddy.lms.media.PrivateStorage;
 public class AssignmentService {
     enum Kind { ASSIGNMENT, QUIZ }
     record Draft(@NotBlank @Size(max=160) String title, @NotBlank @Size(max=8000) String instructions,
-                 @NotNull Instant dueAt, @Min(1) @Max(1000) int maxMarks, Boolean allowResubmission,
-                 Kind kind, @Size(max=2048) String formUrl) {}
+                 Instant dueAt, @Min(1) @Max(1000) int maxMarks, Boolean allowResubmission,
+                 Kind kind, @Size(max=2048) String formUrl,@Min(1) @Max(180) Integer durationMinutes) {}
     record Assignment(long id, String title, String instructions, Instant dueAt, int maxMarks,
-                      boolean allowResubmission, boolean published, Kind kind, String formUrl, boolean hasAttachment) {}
+                      boolean allowResubmission, boolean published, Kind kind, String formUrl, boolean hasAttachment,
+                      Integer durationMinutes) {}
     record Grade(@Min(0) int marks, @NotNull @Size(max=4000) String feedback) {}
     record Submission(long id, long studentId, String studentName, String studentEmail, int number, Instant submittedAt, Integer marks,
-                      String feedback, boolean released, boolean hasFile) {}
+                      String feedback, boolean released, boolean hasFile, boolean timedOut) {}
     record Download(String url) {}
 
     private final JdbcClient db;
     private final CourseAccess access;
     private final PrivateStorage storage;
     private final CourseNotifications notifications;
+    private final ManualQuizTimer timers;
 
-    AssignmentService(JdbcClient db, CourseAccess access, PrivateStorage storage, CourseNotifications notifications) {
+    AssignmentService(JdbcClient db, CourseAccess access, PrivateStorage storage, CourseNotifications notifications,
+                      ManualQuizTimer timers) {
         this.db = db;
         this.access = access;
         this.storage = storage;
         this.notifications = notifications;
+        this.timers = timers;
     }
 
     List<Assignment> list(long course, long actor, boolean teacher) {
@@ -58,22 +63,26 @@ public class AssignmentService {
 
     List<Assignment> list(long course, boolean teacher) {
         return db.sql("SELECT * FROM assignments WHERE course_id=? AND deleted_at IS NULL AND (? OR published_at IS NOT NULL) ORDER BY id DESC LIMIT 100")
-                .params(course,teacher).query(AssignmentService::assignment).list();
+                .params(course,teacher).query((row,index) -> assignment(row,teacher)).list();
     }
 
     @Transactional
     public Assignment create(long course, long teacher, Draft input, byte[] attachment) {
         access.staff(course,teacher,true);
-        if (!input.dueAt().isAfter(Instant.now())) throw QuizService.conflict("Choose a future deadline.");
         String form = googleForm(input.formUrl());
         Kind kind = input.kind() == null ? Kind.ASSIGNMENT : input.kind();
+        Instant due = deadline(input,kind);
+        if (due!=null && !due.isAfter(Instant.now())) throw QuizService.conflict("Choose a future deadline.");
         var key = new GeneratedKeyHolder();
         db.sql("""
-                INSERT INTO assignments (course_id,title,instructions,due_at,max_marks,allow_resubmission,assessment_kind,form_url,attachment_key)
-                VALUES (?,?,?,?,?,?,?,?,?)
-                """).params(course,input.title().strip(),input.instructions().strip(),Timestamp.from(input.dueAt()),
-                input.maxMarks(),Boolean.TRUE.equals(input.allowResubmission()),kind.name(),form,
-                attachment == null ? null : storePdf("assessment-materials/", attachment)).update(key,"id");
+                INSERT INTO assignments (course_id,title,instructions,due_at,max_marks,allow_resubmission,assessment_kind,
+                    form_url,attachment_key,duration_minutes)
+                VALUES (:course,:title,:instructions,:due,:marks,:resubmit,:kind,:form,:key,:duration)
+                """).param("course",course).param("title",input.title().strip()).param("instructions",input.instructions().strip())
+                .param("due",timestamp(due),Types.TIMESTAMP).param("marks",input.maxMarks())
+                .param("resubmit",Boolean.TRUE.equals(input.allowResubmission())).param("kind",kind.name())
+                .param("form",form,Types.VARCHAR).param("key",attachment==null ? null : storePdf("assessment-materials/",attachment),Types.VARCHAR)
+                .param("duration",input.durationMinutes(),Types.INTEGER).update(key,"id");
         return get(course,key.getKey().longValue(),true,false);
     }
 
@@ -82,10 +91,10 @@ public class AssignmentService {
         access.staff(course,teacher,true);
         var item = get(course,id,true,true);
         if (!item.published()) {
-            if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The deadline has passed.");
+            if (item.dueAt()!=null && !item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The deadline has passed.");
             db.sql("UPDATE assignments SET published_at=CURRENT_TIMESTAMP(6) WHERE id=?").param(id).update();
             notifications.students(course, "ASSIGNMENT_PUBLISHED", item.kind() == Kind.QUIZ ? "New quiz" : "New assignment",
-                    item.title(), assessmentLink(item));
+                    item.title(), assessmentLink(item), "assignment:" + id);
         }
         return get(course,id,true,false);
     }
@@ -94,23 +103,30 @@ public class AssignmentService {
     public Assignment edit(long course,long id,long actor,Draft input,byte[] attachment) {
         access.staff(course,actor,true);
         var current=get(course,id,true,true);
+        if (current.durationMinutes()!=null && input.durationMinutes()==null) {
+            throw QuizService.conflict("Keep a duration for timed quizzes.");
+        }
+        Instant due=deadline(input,current.kind());
         String form=googleForm(input.formUrl());
-        boolean submitted=db.sql("SELECT EXISTS(SELECT 1 FROM assignment_submissions WHERE assignment_id=?)")
-                .param(id).query(Boolean.class).single();
-        if (submitted && (current.maxMarks()!=input.maxMarks()
+        boolean started=db.sql("""
+                SELECT EXISTS(SELECT 1 FROM assignment_submissions WHERE assignment_id=?)
+                    OR EXISTS(SELECT 1 FROM manual_quiz_attempts WHERE assignment_id=?)
+                """).params(id,id).query(Boolean.class).single();
+        if (started && (current.maxMarks()!=input.maxMarks()
                 || !java.util.Objects.equals(current.formUrl(),form))) {
             throw QuizService.conflict("Marks and submission method cannot change after students submit.");
         }
         String key=attachment==null ? null : storePdf("assessment-materials/",attachment);
         db.sql("""
                 UPDATE assignments SET title=:title,instructions=:instructions,due_at=:due,max_marks=:marks,
-                    allow_resubmission=:resubmit,form_url=:form,attachment_key=COALESCE(:attachment,attachment_key)
+                    allow_resubmission=:resubmit,form_url=:form,attachment_key=COALESCE(:attachment,attachment_key),
+                    duration_minutes=:duration
                 WHERE id=:id
                 """).param("title",input.title().strip()).param("instructions",input.instructions().strip())
-                .param("due",Timestamp.from(input.dueAt())).param("marks",input.maxMarks())
+                .param("due",timestamp(due),Types.TIMESTAMP).param("marks",input.maxMarks())
                 .param("resubmit",Boolean.TRUE.equals(input.allowResubmission()))
                 .param("form",form,java.sql.Types.VARCHAR).param("attachment",key,java.sql.Types.VARCHAR)
-                .param("id",id).update();
+                .param("id",id).param("duration",input.durationMinutes(),Types.INTEGER).update();
         return get(course,id,true,false);
     }
 
@@ -122,20 +138,33 @@ public class AssignmentService {
     }
 
     @Transactional
+    public ManualQuizTimer.Attempt timedAttempt(long course,long id,long student,boolean start) {
+        access.student(course,student);
+        var item=get(course,id,false,true);
+        if (item.durationMinutes()==null) throw QuizService.missing();
+        return timers.view(item,student,start);
+    }
+
+    @Transactional
+    public void updateDuration(long course,long id,long actor,int minutes) {
+        access.staff(course,actor,true);
+        var item=get(course,id,true,true);
+        if (item.kind()!=Kind.QUIZ) throw QuizService.missing();
+        db.sql("UPDATE assignments SET due_at=NULL,duration_minutes=? WHERE id=?").params(minutes,id).update();
+    }
+
+    @Transactional
     public List<Submission> submit(long course, long id, long student, byte[] file) {
         access.student(course,student);
         var item = get(course,id,false,true);
         if ((file == null) != (item.formUrl() != null)) throw QuizService.conflict("Use the submission method for this assessment.");
-        if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The assessment deadline has passed.");
-        int previous = db.sql("SELECT COUNT(*) FROM assignment_submissions WHERE assignment_id=? AND student_id=?")
-                .params(id,student).query(Integer.class).single();
-        if ((previous > 0 && !item.allowResubmission()) || previous >= 10) {
-            throw QuizService.conflict("No submission versions remain.");
-        }
+        int number = item.durationMinutes()==null ? nextSubmission(item,student) : timers.activeNumber(id,student);
         String key = file == null ? null : storePdf("submissions/", file);
-        if (!item.dueAt().isAfter(Instant.now())) throw QuizService.conflict("The assessment deadline has passed.");
+        if (item.durationMinutes()==null) requireOpen(item);
+        else timers.activeNumber(id,student);
         db.sql("INSERT INTO assignment_submissions (assignment_id,student_id,number,object_key) VALUES (?,?,?,?)")
-                .params(id,student,previous+1,key).update();
+                .params(id,student,number,key).update();
+        if (item.durationMinutes()!=null) timers.complete(id,student,number,false);
         notifications.teachers(course, "ASSIGNMENT_SUBMITTED", item.kind() == Kind.QUIZ ? "Quiz submitted" : "Assignment submitted",
                 item.title(), assessmentLink(item));
         return submissions(course,id,student,false);
@@ -153,7 +182,8 @@ public class AssignmentService {
                             teacher ? row.getString("full_name") : null, teacher ? row.getString("email") : null,row.getInt("number"),
                             row.getTimestamp("submitted_at").toInstant(),
                             teacher || released ? row.getObject("marks",Integer.class) : null,
-                            teacher || released ? row.getString("feedback") : null,released,row.getString("object_key") != null);
+                            teacher || released ? row.getString("feedback") : null,released,row.getString("object_key") != null,
+                            row.getBoolean("timed_out"));
                 }).list();
     }
 
@@ -166,11 +196,13 @@ public class AssignmentService {
         return new Download(storage.submissionUrl(key));
     }
 
-    Download attachment(long course, long id, long actor, String scope) {
+    @Transactional
+    public Download attachment(long course, long id, long actor, String scope) {
         boolean staff = !scope.equals("student");
         if (staff) access.staff(course,actor,false);
         else access.student(course,actor);
-        get(course,id,staff,false);
+        var item=get(course,id,staff,!staff);
+        if (!staff && item.durationMinutes()!=null) timers.activeNumber(id,actor);
         String key = db.sql("SELECT attachment_key FROM assignments WHERE id=? AND attachment_key IS NOT NULL")
                 .param(id).query(String.class).optional().orElseThrow(QuizService::missing);
         return new Download(storage.submissionUrl(key, "assessment.pdf"));
@@ -214,15 +246,43 @@ public class AssignmentService {
     private Assignment get(long course,long id,boolean teacher,boolean lock) {
         return db.sql("SELECT * FROM assignments WHERE course_id=? AND id=? AND deleted_at IS NULL AND (? OR published_at IS NOT NULL)"
                         + (lock ? " FOR UPDATE" : ""))
-                .params(course,id,teacher).query(AssignmentService::assignment).optional().orElseThrow(QuizService::missing);
+                .params(course,id,teacher).query((row,index) -> assignment(row,true)).optional().orElseThrow(QuizService::missing);
     }
 
-    private static Assignment assignment(ResultSet row, int index) throws SQLException {
-        return new Assignment(row.getLong("id"),row.getString("title"),row.getString("instructions"),
-                row.getTimestamp("due_at").toInstant(),row.getInt("max_marks"),row.getBoolean("allow_resubmission"),
+    private static Assignment assignment(ResultSet row, boolean showFormUrl) throws SQLException {
+        var due=row.getTimestamp("due_at");
+        var duration=row.getObject("duration_minutes",Integer.class);
+        return new Assignment(row.getLong("id"),row.getString("title"),
+                showFormUrl || duration==null ? row.getString("instructions") : "",
+                due==null ? null : due.toInstant(),row.getInt("max_marks"),row.getBoolean("allow_resubmission"),
                 row.getTimestamp("published_at") != null, Kind.valueOf(row.getString("assessment_kind")),
-                row.getString("form_url"), row.getString("attachment_key") != null);
+                showFormUrl || duration==null ? row.getString("form_url") : null,row.getString("attachment_key") != null,duration);
     }
+
+    private int nextSubmission(Assignment item,long student) {
+        requireOpen(item);
+        int previous=db.sql("SELECT COUNT(*) FROM assignment_submissions WHERE assignment_id=? AND student_id=?")
+                .params(item.id(),student).query(Integer.class).single();
+        if ((previous>0 && !item.allowResubmission()) || previous>=10) throw QuizService.conflict("No submission versions remain.");
+        return previous+1;
+    }
+
+    private static void requireOpen(Assignment item) {
+        if (item.dueAt()==null || !item.dueAt().isAfter(Instant.now())) {
+            throw QuizService.conflict("The assessment deadline has passed.");
+        }
+    }
+
+    private static Instant deadline(Draft input,Kind kind) {
+        if (kind==Kind.QUIZ && input.durationMinutes()!=null) return null;
+        if (input.durationMinutes()!=null || input.dueAt()==null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,kind==Kind.QUIZ
+                    ? "Enter a quiz duration." : "Enter an assignment deadline.");
+        }
+        return input.dueAt();
+    }
+
+    private static Timestamp timestamp(Instant value) { return value==null ? null : Timestamp.from(value); }
 
     private static String assessmentLink(Assignment item) {
         return item.kind() == Kind.QUIZ ? "/assessments#quizzes" : "/assessments#assignments";

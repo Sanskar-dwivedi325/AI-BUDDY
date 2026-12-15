@@ -127,14 +127,21 @@ class CommunityController {
     }
 
     @GetMapping("/notifications/unread")
-    Map<String,Boolean> unread(@AuthenticationPrincipal SessionIdentity user) {
-        return Map.of("unread",community.hasUnread(user.id()));
+    Map<String,Object> unread(@AuthenticationPrincipal SessionIdentity user) {
+        long count = community.unreadCount(user.id());
+        return Map.of("unread",count > 0,"count",count);
     }
 
     @PostMapping("/notifications/{id}/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void read(@PathVariable long id,@AuthenticationPrincipal SessionIdentity user) {
-        community.read(user.id(),id);
+        community.read(user.id(),id,true);
+    }
+
+    @PostMapping("/notifications/{id}/unread")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void markUnread(@PathVariable long id,@AuthenticationPrincipal SessionIdentity user) {
+        community.read(user.id(),id,false);
     }
 
     @PostMapping("/student/assistant/questions")

@@ -91,6 +91,21 @@ class AssessmentController {
         quizzes.remove(course,id,actor.id());
     }
 
+    @GetMapping(S + "/quizzes/{id}")
+    QuizService.StartDetails quizStartDetails(@PathVariable long course,@PathVariable long id,
+                                             @AuthenticationPrincipal SessionIdentity actor) {
+        return quizzes.startDetails(course,id,actor.id());
+    }
+
+    record QuizDuration(@Min(0) long version, @Min(1) @jakarta.validation.constraints.Max(180) int durationMinutes) {}
+
+    @PutMapping({T + "/quizzes/{id}/duration", A + "/quizzes/{id}/duration"})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateDuration(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor,
+                        @Valid @RequestBody QuizDuration input) {
+        quizzes.updateDuration(course,id,actor.id(),input.version(),input.durationMinutes());
+    }
+
     @PostMapping(S + "/quizzes/{id}/attempts")
     QuizService.Attempt start(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor) {
         return quizzes.start(course,id,actor.id());
@@ -181,6 +196,27 @@ class AssessmentController {
     List<AssignmentService.Submission> confirmForm(@PathVariable long course,@PathVariable long id,
                                                    @AuthenticationPrincipal SessionIdentity actor) {
         return work.submit(course,id,actor.id(),null);
+    }
+
+    @GetMapping(S + "/assignments/{id}/quiz-attempt")
+    ManualQuizTimer.Attempt readManualQuiz(@PathVariable long course,@PathVariable long id,
+                                           @AuthenticationPrincipal SessionIdentity actor) {
+        return work.timedAttempt(course,id,actor.id(),false);
+    }
+
+    @PostMapping(S + "/assignments/{id}/quiz-attempt")
+    ManualQuizTimer.Attempt startManualQuiz(@PathVariable long course,@PathVariable long id,
+                                            @AuthenticationPrincipal SessionIdentity actor) {
+        return work.timedAttempt(course,id,actor.id(),true);
+    }
+
+    record ManualQuizDuration(@Min(1) @jakarta.validation.constraints.Max(180) int durationMinutes) {}
+
+    @PutMapping({T + "/assignments/{id}/duration", A + "/assignments/{id}/duration"})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateManualQuizDuration(@PathVariable long course,@PathVariable long id,@AuthenticationPrincipal SessionIdentity actor,
+                                  @Valid @RequestBody ManualQuizDuration input) {
+        work.updateDuration(course,id,actor.id(),input.durationMinutes());
     }
 
     private static byte[] pdfBytes(MultipartFile file) throws IOException {

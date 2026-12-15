@@ -1,0 +1,1 @@
+ALTER TABLE courses ADD COLUMN curriculum_pdf MEDIUMBLOB NULL;

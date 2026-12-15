@@ -1,6 +1,7 @@
 package com.aibuddy.lms.attendance;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,13 +11,14 @@ import org.apache.poi.openxml4j.util.ZipSecureFile;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.util.CellRangeAddressList;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 final class AttendanceWorkbook {
     static final int MAX_BYTES = 2 * 1024 * 1024;
-    private static final int MAX_ROWS = 2000;
+    static final int MAX_ROWS = 2000;
     record Entry(int row, String id, String status, String problem) {}
     record Parsed(boolean email, List<Entry> entries) {}
 
@@ -27,6 +29,39 @@ final class AttendanceWorkbook {
     }
 
     private AttendanceWorkbook() {}
+
+    static byte[] template(List<String> emails) {
+        if (emails.size() > MAX_ROWS) throw invalid("This roster exceeds the 2,000-row Excel limit. Use online marking.");
+        try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("Attendance");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("email");
+            header.createCell(1).setCellValue("status");
+            for (int i = 0; i < emails.size(); i++) {
+                var row = sheet.createRow(i + 1);
+                row.createCell(0).setCellValue(emails.get(i));
+                row.createCell(1).setCellValue("um");
+            }
+            var helper = sheet.getDataValidationHelper();
+            var choices = helper.createExplicitListConstraint(new String[]{"p", "a", "um"});
+            var dropdown = helper.createValidation(choices,
+                    new CellRangeAddressList(1, Math.max(1, emails.size()), 1, 1));
+            dropdown.setSuppressDropDownArrow(false);
+            dropdown.setEmptyCellAllowed(false);
+            dropdown.setShowPromptBox(true);
+            dropdown.createPromptBox("Attendance status", "p = Present, a = Absent, um = Unmarked.");
+            dropdown.setShowErrorBox(true);
+            dropdown.createErrorBox("Invalid status", "Enter p (Present), a (Absent), or um (Unmarked).");
+            sheet.addValidationData(dropdown);
+            sheet.createFreezePane(0, 1);
+            sheet.setColumnWidth(0, 48 * 256);
+            sheet.setColumnWidth(1, 20 * 256);
+            workbook.write(output);
+            return output.toByteArray();
+        } catch (IOException failure) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not create the attendance workbook.");
+        }
+    }
 
     static Parsed parse(byte[] bytes) {
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw invalid("Use an XLSX file up to 2 MiB.");
@@ -54,7 +89,7 @@ final class AttendanceWorkbook {
                 if (identifier == null || proposed == null) {
                     rows.add(new Entry(index + 1, "", "", "Use literal values, not formulas or errors."));
                 } else if (!identifier.isBlank() || !proposed.isBlank()) {
-                    rows.add(new Entry(index + 1, identifier, proposed.toUpperCase(Locale.ROOT), null));
+                    rows.add(new Entry(index + 1, identifier, normalizeStatus(proposed), null));
                 }
             }
             if (rows.isEmpty()) throw invalid("No attendance rows were found.");
@@ -64,6 +99,16 @@ final class AttendanceWorkbook {
         } catch (IOException | RuntimeException invalid) {
             throw invalid("This file is not a supported attendance workbook.");
         }
+    }
+
+    private static String normalizeStatus(String value) {
+        String upper = value.toUpperCase(Locale.ROOT);
+        return switch (upper) {
+            case "P" -> "PRESENT";
+            case "A" -> "ABSENT";
+            case "UM" -> "UNMARKED";
+            default -> upper;
+        };
     }
 
     private static int column(Row header, String name) {

@@ -1,6 +1,7 @@
 .workspace {
   display: grid;
   grid-template-columns: clamp(12rem, 16.5vw, 14.5rem) minmax(0, 1fr);
+  min-width: 0;
   background: linear-gradient(135deg, var(--workspace-start), var(--canvas));
   flex: 1;
 }
@@ -30,7 +31,6 @@
   border-inline-end: 1px solid var(--line);
   color: var(--ink);
 }
-
 .workspace-brand {
   display: block;
   position: relative;
@@ -52,9 +52,7 @@
   text-decoration: none;
 }
 .workspace-nav-item > span { display: grid; place-items: center; flex: none; width: 1.4rem; height: 1.4rem; font-size: 1.06rem; color: var(--link); line-height: 1; }
-.workspace-nav-item[aria-current] { background: var(--rose); color: var(--link); }
-a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color: var(--link); }
-.workspace-nav-item.unavailable { color: var(--muted); cursor: default; }
+.workspace-nav-item[aria-current], a.workspace-nav-item:hover { background: var(--rose); color: var(--link); }
 .avatar { display: inline-grid; min-width: 2.5rem; height: 2.5rem; place-items: center; padding: 0 .2rem;
   box-sizing: border-box; background: var(--rose); border-radius: 50%; color: var(--link); font-size: .85rem; font-weight: 700; }
 .account-avatar { width: 2.5rem; flex: none; object-fit: cover; padding: 0; }
@@ -79,7 +77,7 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 .workspace-menu summary::after { content: ''; width: .42rem; height: .42rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .workspace-account-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-menu summary::-webkit-details-marker { display: none; }
-.workspace-menu-items { position: absolute; z-index: 3; right: 0; min-width: 10rem; display: grid; gap: .75rem; padding: 1rem;
+.workspace-menu-items { position: absolute; z-index: 4; right: 0; min-width: 10rem; display: grid; gap: .75rem; padding: 1rem;
   border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); box-shadow: 0 .5rem 1.4rem #20131c18; }
 .workspace-main { padding: clamp(1rem, 2.1vw, 2.25rem); outline: none; }
 .assistant-launcher {
@@ -147,6 +145,40 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 .bell-icon::after { bottom: -.32rem; width: .3rem; height: .17rem; border-radius: 0 0 .25rem .25rem; }
 .bell-dot, .notice-unread-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #c31545; }
 .bell-dot { position: absolute; top: .34rem; right: .36rem; outline: 2px solid var(--soft); }
+.notification-count {
+  width: auto;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 .2rem;
+  top: .12rem;
+  right: .1rem;
+  border-radius: 1rem;
+  color: white;
+  font-size: .63rem;
+  line-height: 1rem;
+  text-align: center;
+}
+.notification-toasts {
+  position: fixed;
+  z-index: 110;
+  inset: 4.5rem 1rem auto auto;
+  display: grid;
+  gap: .5rem;
+  width: min(22rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+.notification-toast { pointer-events: auto; overflow-wrap: anywhere; box-shadow: 0 .4rem 1.25rem #341b2a26; }
+.notification-toast button { float: right; }
+.notification-toast p, .maintenance-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.maintenance-banner { border-inline-start: .25rem solid var(--accent); }
+.maintenance-banner article + article { margin-top: 1rem; }
+.maintenance-times { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
+.maintenance-times dd { margin-inline-start: 0; }
+.maintenance-form-times { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
+.maintenance-editor > section { margin-top: 1rem; }
+.certificate-preview { display: grid; justify-items: start; gap: .65rem; }
+.saved-signature-image { display: block; max-width: min(100%, 19rem); max-height: 7rem; margin: .75rem 0; }
+.public-maintenance { margin: .75rem auto; width: min(70rem, calc(100% - 2rem)); }
 
 .message-workspace {
   display: grid;
@@ -163,7 +195,7 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
   text-decoration: none;
 }
 .contact-list a:hover, .contact-list a[aria-current='page'] { background: var(--rose); color: var(--link); }
-.message-list { display: grid; gap: .7rem; margin-bottom: 1rem; }
+.message-list { display: grid; gap: .7rem; margin-bottom: 1rem; max-height: min(55vh, 38rem); overflow-y: auto; }
 .message-list > li {
   justify-self: start;
   max-width: min(88%,44rem);
@@ -246,6 +278,39 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 .page-heading p, .muted { color: var(--muted); }
 .page-heading p { margin: 0; font-size: 1.12rem; }
 .workspace-actions { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; }
+.workspace :is(button, .workspace-button, .button-outline) + :is(button, .workspace-button, .button-outline) { margin-inline-start: .65rem; }
+.workspace .workspace-actions > :is(button, .workspace-button, .button-outline) { margin-inline-start: 0; }
+.workspace .edit-panel > form + form { margin-block-start: .85rem; }
+.workspace .workspace-actions form { margin: 0; }
+.administrator-actions { display: grid; gap: .8rem; }
+.administrator-actions details { max-width: 36rem; }
+.administrator-actions details > form { margin-top: .8rem; }
+.person-course-list, .certificate-records { list-style: none; margin: 0; padding: 0; display: grid; gap: .85rem; }
+.person-course-list > li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
+  border-bottom: 1px solid var(--line); padding-block: .7rem;
+}
+.certificate-workspace > .page-heading {
+  padding: clamp(1rem, 2vw, 1.65rem); background: var(--surface);
+  border: 1px solid var(--line); border-inline-start: .25rem solid var(--accent); border-radius: .9rem;
+}
+.certificate-records > li {
+  border: 1px solid var(--line); border-radius: .75rem; padding: clamp(.85rem, 2vw, 1.4rem);
+}
+.certificate-records h3 { margin: 0; }
+.certificate-records .panel-heading p { margin: .3rem 0 0; overflow-wrap: anywhere; }
+.certificate-criteria { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.certificate-criteria > div { padding: .65rem; background: var(--soft); border-radius: .5rem; }
+.certificate-criteria dt, .signature-label { font-weight: 650; }
+.certificate-criteria dd { margin: .25rem 0 0; color: var(--muted); }
+.certificate-roster .workspace-table td { vertical-align: top; }
+.certificate-roster td details { margin-top: .55rem; }
+.certificate-signature form { margin-top: .85rem; }
+.certificate-signature small { display: block; color: var(--muted); margin: .4rem 0 .8rem; }
+.signature-editor { display: grid; gap: .55rem; max-width: 30rem; margin-block: .75rem; }
+.signature-editor input[type="range"] { width: 100%; accent-color: var(--accent); }
+.certificate-signature-pad + button { margin-top: .6rem; }
+.certificate-revoke { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid var(--line); }
 .workspace-button, .workspace-actions .button-outline, .page-heading .button-outline {
   display: inline-block; padding: .65rem 1.05rem; border-radius: .55rem; text-decoration: none; font-weight: 650;
 }
@@ -615,10 +680,10 @@ a.workspace-nav-item:hover:not([aria-current]) { background: var(--rose); color:
 @media (max-width: 660px) {
   .workspace { grid-template-columns: 1fr; }
   .workspace-sidebar { min-width: 0; border-inline-end: 0; border-bottom: 1px solid var(--line); padding: .5rem .75rem; }
-  .profile-panel { grid-template-columns: minmax(0, 1fr); }
   .workspace-brand { inset-block-start: auto; margin: 0 0 .5rem; max-width: 8rem; }
-  .workspace-name, .workspace-nav-item.unavailable { display: none; }
+  .workspace-name { display: none; }
   .workspace-sidebar nav { display: flex; flex-wrap: wrap; }
+  .profile-panel { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav-item { font-size: .86rem; min-height: 2.15rem; padding: 0 .4rem; gap: .3rem; }
   .workspace-nav-item > span { width: auto; font-size: 1rem; }
   .workspace-account-name { display: none; }

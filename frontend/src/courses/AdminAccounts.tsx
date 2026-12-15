@@ -1,4 +1,5 @@
 import { AuthForm } from '../identity/AuthForm';
+import { normalizeProfileContact, ProfileContactFields } from '../identity/ProfileContactFields';
 import { post, put, remove } from '../identity/api';
 import { humanStatus, Load, Paging, Pill } from './course-ui';
 import type { Person } from './course-ui';
@@ -24,15 +25,16 @@ export function ManageAccount({ person, directory }: { person: Person; directory
       <h2>Account details <Pill>{humanStatus(person.status)}</Pill></h2>
       <Load<Profile> endpoint={`${endpoint}/profile`}>{profile =>
         <AuthForm label="Save profile" onSubmit={async fields => {
+          normalizeProfileContact(fields, profile.phone);
           await put(`${endpoint}/profile`, {
-            name: fields.get('name'), phone: fields.get('phone'), contactEmail: fields.get('contactEmail'),
+            name: fields.get('name'), phone: fields.get('phone'), phoneCountry: fields.get('phoneCountry'),
+            contactEmail: fields.get('contactEmail'),
           });
           location.reload();
         }}>
           <label>Full name<input name="name" required maxLength={120} defaultValue={profile.name} /></label>
           <label>Sign-in email<input value={profile.email} readOnly /></label>
-          <label>Contact email<input name="contactEmail" type="email" maxLength={254} defaultValue={profile.contactEmail ?? ''} /></label>
-          <label>Phone<input name="phone" type="tel" maxLength={32} defaultValue={profile.phone ?? ''} /></label>
+          <ProfileContactFields phone={profile.phone} email={profile.contactEmail} />
         </AuthForm>
       }</Load>
     </section>
@@ -60,11 +62,12 @@ export function ManageAccount({ person, directory }: { person: Person; directory
   </>;
 }
 
-export function TeacherAssignments({ id }: { id: number }) {
+export function TeacherAssignments({ id, count }: { id: number; count: number }) {
   const path = `/admin/teachers/${id}`;
   const after = new URLSearchParams(location.search).get('after') ?? '0';
   return <section className="workspace-panel" id="course-assignments">
     <h2>Course assignments</h2>
+    <p className="muted">{count} assigned {count === 1 ? 'course' : 'courses'}</p>
     <Load<Assignment[]> endpoint={`${path}/courses?after=${encodeURIComponent(after)}`}>{rows => <>
       {rows.length ? <div className="table-scroll"><table className="workspace-table">
         <thead><tr><th>Course</th><th>Assignment</th><th>Action</th></tr></thead>

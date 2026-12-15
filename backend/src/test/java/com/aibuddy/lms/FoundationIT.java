@@ -57,7 +57,7 @@ class FoundationIT {
 
         assertThat(flyway.info().applied())
                 .anyMatch(migration -> MigrationVersion.fromVersion("1").equals(migration.getVersion()))
-                .anyMatch(migration -> MigrationVersion.fromVersion("22").equals(migration.getVersion()));
+                .anyMatch(migration -> MigrationVersion.fromVersion("27").equals(migration.getVersion()));
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
     }

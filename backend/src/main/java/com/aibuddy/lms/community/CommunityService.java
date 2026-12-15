@@ -2,7 +2,6 @@ package com.aibuddy.lms.community;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -29,11 +28,13 @@ class CommunityService {
     private final JdbcClient db;
     private final CourseAccess access;
     private final TransactionTemplate tx;
+    private final CourseNotifications notifications;
 
-    CommunityService(JdbcClient db,CourseAccess access,TransactionTemplate tx) {
+    CommunityService(JdbcClient db,CourseAccess access,TransactionTemplate tx,CourseNotifications notifications) {
         this.db=db;
         this.access=access;
         this.tx=tx;
+        this.notifications=notifications;
     }
 
     void course(long course,long user,boolean teacher) {
@@ -96,6 +97,7 @@ class CommunityService {
         var key=new GeneratedKeyHolder();
         db.sql("INSERT INTO discussion_threads (course_id,author_id,title,body) VALUES (?,?,?,?)")
                 .params(course,actor,title.strip(),body.strip()).update(key,"id");
+        notifications.discussion(course,key.getKey().longValue(),actor,title.strip());
         return key.getKey().longValue();
     }
 
@@ -230,16 +232,15 @@ class CommunityService {
                 row.getTimestamp(8).toInstant(),row.getTimestamp(9)!=null)).list();
     }
 
-    boolean hasUnread(long user) {
-        return visibleNotices(user,"SELECT 1","AND n.read_at IS NULL LIMIT 1")
-                .query(Integer.class).optional().isPresent();
+    long unreadCount(long user) {
+        return visibleNotices(user,"SELECT COUNT(*)","AND n.read_at IS NULL").query(Long.class).single();
     }
 
     private JdbcClient.StatementSpec visibleNotices(long user,String select,String tail) {
         return db.sql(select + " " + """
                 FROM user_notifications n
                 JOIN users u ON u.id=n.user_id
-                JOIN courses c ON c.id=n.course_id
+                LEFT JOIN courses c ON c.id=n.course_id
                 LEFT JOIN course_messages m ON m.id=n.message_id AND m.course_id=c.id AND m.recipient_id=u.id
                   AND ((u.role='STUDENT' AND EXISTS(SELECT 1 FROM teacher_courses t
                         WHERE t.teacher_id=m.sender_id AND t.course_id=c.id AND t.revoked_at IS NULL))
@@ -249,12 +250,16 @@ class CommunityService {
                     AND sender.role=IF(u.role='STUDENT','TEACHER','STUDENT'))
                 LEFT JOIN users s ON s.id=m.sender_id
                 WHERE n.user_id=:user AND u.status='ACTIVE'
-                  AND DATE_ADD(n.created_at,INTERVAL 1 MONTH)>CURRENT_TIMESTAMP(6) AND
+                  AND (n.kind LIKE 'MAINTENANCE%' OR DATE_ADD(n.created_at,INTERVAL 1 MONTH)>CURRENT_TIMESTAMP(6))
+                  AND (n.course_id IS NULL OR
                   ((u.role='STUDENT' AND c.status='PUBLISHED' AND EXISTS(SELECT 1 FROM enrollments e
                       WHERE e.student_id=u.id AND e.course_id=c.id AND e.revoked_at IS NULL))
                    OR (u.role='TEACHER' AND c.status<>'ARCHIVED' AND EXISTS(SELECT 1 FROM teacher_courses t
-                      WHERE t.teacher_id=u.id AND t.course_id=c.id AND t.revoked_at IS NULL)))
+                      WHERE t.teacher_id=u.id AND t.course_id=c.id AND t.revoked_at IS NULL))))
                 AND (n.message_id IS NULL OR m.id IS NOT NULL)
+                AND (n.kind<>'DISCUSSION_CREATED' OR EXISTS(SELECT 1 FROM discussion_threads t
+                  WHERE t.id=CAST(SUBSTRING_INDEX(n.event_key,':',-1) AS UNSIGNED)
+                    AND t.course_id=c.id AND t.hidden_at IS NULL))
                 """ + tail).param("user",user);
     }
 
@@ -262,30 +267,20 @@ class CommunityService {
     void expireNotices() {
         db.sql("""
                 DELETE FROM user_notifications
-                WHERE created_at<=CURRENT_TIMESTAMP(6)-INTERVAL 27 DAY
+                WHERE kind NOT LIKE 'MAINTENANCE%' AND created_at<=CURRENT_TIMESTAMP(6)-INTERVAL 27 DAY
                   AND DATE_ADD(created_at,INTERVAL 1 MONTH)<=CURRENT_TIMESTAMP(6)
                 ORDER BY created_at,id LIMIT 1000
                 """).update();
     }
 
     @Transactional
-    public void read(long user,long id) {
-        db.sql("UPDATE user_notifications SET read_at=CURRENT_TIMESTAMP(6) WHERE user_id=? AND id=? AND read_at IS NULL")
-                .params(user,id).update();
+    public void read(long user,long id,boolean read) {
+        db.sql("UPDATE user_notifications SET read_at=IF(?,CURRENT_TIMESTAMP(6),NULL) WHERE user_id=? AND id=?")
+                .params(read,user,id).update();
     }
 
     private void notifyUser(long user,long course,String type,String label,String path,Long message) {
-        var key=new GeneratedKeyHolder();
-        db.sql("""
-                INSERT INTO user_notifications(user_id,course_id,kind,label,target,message_id)
-                VALUES (:user,:course,:kind,:label,:target,:message)
-                """).param("user",user).param("course",course).param("kind",type).param("label",label)
-                .param("target",path).param("message",message,java.sql.Types.BIGINT).update(key,"id");
-        long id=key.getKey().longValue();
-        db.sql("""
-                INSERT INTO outbox_events(id,event_type,aggregate_id,payload,occurred_at,available_at)
-                VALUES (?,'COMMUNITY_NOTIFICATION',?,JSON_OBJECT('notificationId',?),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
-                """).params(UUID.randomUUID().toString(),Long.toString(id),id).update();
+        notifications.participant(user,course,type,label,path,message);
     }
 
     private long threadOwner(long course,long id) {
