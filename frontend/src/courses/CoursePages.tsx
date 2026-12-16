@@ -1,3 +1,4 @@
+import { formatIndiaDate } from '../india-time';
 import { useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { post, postForm, put, putForm, remove } from '../identity/api';
@@ -492,7 +493,7 @@ function EnrollmentTable({ items, showLearning }: { items: Enrollment[]; showLea
     <tbody>{items.map((item) => <tr key={`${item.studentId}-${item.courseId}`}>
       <td><a href={`/admin/students/${item.studentId}`}>{item.studentName}</a></td>
       <td><a href={`/admin/courses/${item.courseId}`}>{item.courseTitle}</a></td>
-      <td>{new Date(item.enrolledAt).toLocaleDateString()}</td><td><Pill>{humanStatus(item.status)}</Pill></td>
+      <td>{formatIndiaDate(item.enrolledAt)}</td><td><Pill>{humanStatus(item.status)}</Pill></td>
       <td>{showLearning && <a href={`/admin/courses/${item.courseId}/students/${item.studentId}/learning`}
         >Attendance, progress and certificate</a>}{['ACTIVE', 'REVOKED'].includes(item.status) && <AuthForm
         label={item.status === 'ACTIVE' ? 'Revoke access' : 'Restore access'} onSubmit={async () => {

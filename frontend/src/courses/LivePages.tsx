@@ -1,3 +1,4 @@
+import { formatIndiaTime, indiaDateTimeInput, parseIndiaDateTime } from '../india-time';
 import { useEffect, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, postForm, put, remove } from '../identity/api';
@@ -50,7 +51,7 @@ function AttendanceLectureCards({ items, scope }: { items: AttendanceLecture[]; 
       href={`/${scope}/courses/${lecture.courseId}/live/${lecture.id}/attendance`}>
       <strong>{lecture.title}</strong>
       {lecture.courseTitle && <span>{lecture.courseTitle}</span>}
-      <span><time dateTime={lecture.beginsAt}>{new Date(lecture.beginsAt).toLocaleString()}</time> · {lecture.durationMinutes} min</span>
+      <span><time dateTime={lecture.beginsAt}>{formatIndiaTime(lecture.beginsAt)}</time> · {lecture.durationMinutes} min</span>
       <span><Pill>{lecture.status.toLowerCase()}</Pill></span>
       <span>View attendance →</span>
     </a>)}</div>;
@@ -91,10 +92,10 @@ function ScheduleFields({ course }: { course?: string }) {
   return <section className="workspace-panel edit-panel">
       <h2>Schedule lecture</h2>
       <AuthForm label="Schedule" onSubmit={async (f) => {
-        const starts = new Date(String(f.get('starts')));
-        if (!Number.isFinite(starts.getTime())) throw new ApiError(400, 'Choose a valid local date and time.');
+        const starts = parseIndiaDateTime(f.get('starts'));
+        if (!starts) throw new ApiError(400, 'Choose a valid start date and time in IST.');
         await post(`/teacher/courses/${course ?? Number(f.get('course'))}/live`, {
-          title: f.get('title'), description: f.get('description'), beginsAt: starts.toISOString(),
+          title: f.get('title'), description: f.get('description'), beginsAt: starts,
           durationMinutes: Number(f.get('duration')), manualJoinUrl: f.get('join'),
         });
         location.reload();
@@ -106,7 +107,7 @@ function ScheduleFields({ course }: { course?: string }) {
         <label>Title<input name="title" required maxLength={160} /></label>
         <label>Description<textarea name="description" maxLength={4000} /></label>
         <div className="course-form-grid">
-          <label>Start time (your local time)<input name="starts" type="datetime-local" required /></label>
+          <label>Start time (IST)<input name="starts" type="datetime-local" required /></label>
           <label>Duration in minutes<input name="duration" type="number" min={5} max={480} defaultValue={60} required /></label>
         </div>
         <label>Meeting link<input name="join" type="url" maxLength={2048} required placeholder="https://…" /></label>
@@ -129,7 +130,7 @@ function TeacherSchedule({ course }: { course?: string }) {
             <a href={`/teacher/courses/${item.courseId}/live/${item.id}`}>
               <strong title={item.title}>{item.title}</strong>
               <span title={item.courseTitle}>{item.courseTitle}</span>
-              <time dateTime={item.beginsAt}>{new Date(item.beginsAt).toLocaleString()}</time>
+              <time dateTime={item.beginsAt}>{formatIndiaTime(item.beginsAt)}</time>
               <Pill>{item.status.toLowerCase()}</Pill>
             </a>
           </li>)}
@@ -148,7 +149,7 @@ function LectureCard({ item, course, scope }: { item: Lecture; course: string; s
   const [link, setLink] = useState<string>();
   return <article className="workspace-panel">
     <h2>{item.title}</h2>
-    <p><time dateTime={item.beginsAt}>{new Date(item.beginsAt).toLocaleString()}</time> · {item.durationMinutes} min</p>
+    <p><time dateTime={item.beginsAt}>{formatIndiaTime(item.beginsAt)}</time> · {item.durationMinutes} min</p>
     <p><Pill>{item.status.toLowerCase()}</Pill></p>
     {scope !== 'admin' && (item.joinConfigured || teacher && item.zoomConnected) && <AuthForm
       label={teacher && item.zoomConnected ? 'Request host access' : 'Get meeting link'} onSubmit={async () => {
@@ -188,7 +189,7 @@ function AdminLive({ course, lecture, archived }: { course: string; lecture?: st
       {!archived && <AdminLectureEditor path={path} />}
       <Load<Lecture[]> endpoint={path}>{items => <section className="workspace-panel">
         {items.length ? <ul className="lesson-card-list">{items.map(item => <li key={item.id}>
-          <a href={`${path}/${item.id}`}><strong>{item.title}</strong> · {new Date(item.beginsAt).toLocaleString()}
+          <a href={`${path}/${item.id}`}><strong>{item.title}</strong> · {formatIndiaTime(item.beginsAt)}
             <Pill>{item.status.toLowerCase()}</Pill></a>
         </li>)}</ul> : <p>No lectures scheduled.</p>}
       </section>}</Load>
@@ -200,12 +201,12 @@ function AdminLectureEditor({ path, item }: { path: string; item?: ManagedLectur
   const lecture = item?.lecture;
   const scheduleLocked = !!lecture && (lecture.zoomConnected || lecture.status !== 'SCHEDULED'
     || Date.parse(lecture.beginsAt) <= Date.now());
-  const time = lecture ? new Date(lecture.beginsAt) : undefined;
-  const local = time ? new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : undefined;
+  const local = indiaDateTimeInput(lecture?.beginsAt);
   return <section className="workspace-panel edit-panel">
     <h2>{lecture ? 'Edit lecture' : 'Schedule lecture'}</h2>
     <AuthForm label={lecture ? 'Save lecture changes' : 'Schedule lecture'} onSubmit={async fields => {
-      const start = scheduleLocked ? lecture.beginsAt : new Date(String(fields.get('start'))).toISOString();
+      const start = scheduleLocked ? lecture.beginsAt : parseIndiaDateTime(fields.get('start'));
+      if (!start) throw new ApiError(400, 'Choose a valid start date and time in IST.');
       const input = {
         teacherId: scheduleLocked ? item.teacherId : Number(fields.get('teacher')),
         lecture: { title: fields.get('title'), description: fields.get('description'), beginsAt: start,
@@ -224,7 +225,7 @@ function AdminLectureEditor({ path, item }: { path: string; item?: ManagedLectur
             <option value="" disabled>{hosts.length ? 'Select a teacher' : 'Assign an active teacher first'}</option>
             {hosts.map(host => <option key={host.id} value={host.id}>{host.name}</option>)}
           </select></label>}</Load>
-        <label>Start time (local time)<input name="start" type="datetime-local" defaultValue={local} required /></label>
+        <label>Start time (IST)<input name="start" type="datetime-local" defaultValue={local} required /></label>
         <label>Duration in minutes<input name="duration" type="number" min={5} max={480}
           defaultValue={lecture?.durationMinutes ?? 60} required /></label>
         <label>Meeting link<input name="join" type="url" defaultValue={item?.manualJoinUrl ?? ''} maxLength={2048} required /></label>

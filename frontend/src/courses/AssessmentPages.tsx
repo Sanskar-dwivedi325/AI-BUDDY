@@ -1,3 +1,4 @@
+import { formatIndiaTime, indiaDateTimeInput, parseIndiaDateTime } from '../india-time';
 import { useEffect, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { ApiError, get, post, postForm, put, putForm, remove } from '../identity/api';
@@ -19,15 +20,9 @@ type Submission = { id: number; studentId: number; studentName: string | null; s
 type Scope = 'student' | 'teacher' | 'admin';
 
 function date(fields: FormData, key: string): string {
-  const value = new Date(String(fields.get(key)));
-  if (!Number.isFinite(value.getTime())) throw new ApiError(400, 'Choose valid dates and times.');
-  return value.toISOString();
-}
-
-function localInput(value?: string | null): string | undefined {
-  if (!value) return undefined;
-  const timestamp = new Date(value);
-  return new Date(timestamp.getTime() - timestamp.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const value = parseIndiaDateTime(fields.get(key));
+  if (!value) throw new ApiError(400, 'Choose a valid date and time in IST.');
+  return value;
 }
 
 export function Assessments({ course, scope }: { course: string; scope: Scope }) {
@@ -103,7 +98,7 @@ function ManualDraft({ base, kind, item }: { base: string; kind: Assignment['kin
           <label>Title<input name="title" maxLength={160} defaultValue={item?.title} required /></label>
           <label>Instructions<textarea name="instructions" maxLength={8000} defaultValue={item?.instructions} required /></label>
           {kind === 'ASSIGNMENT'
-            ? <label>Deadline (local time)<input type="datetime-local" name="due" defaultValue={localInput(item?.dueAt)} required /></label>
+      ? <label>Deadline (IST)<input type="datetime-local" name="due" defaultValue={indiaDateTimeInput(item?.dueAt)} required /></label>
             : <label>Duration (minutes)<input name="duration" type="number" min={1} max={180}
               defaultValue={item?.durationMinutes ?? 30} required /></label>}
           <label>Maximum marks<input name="marks" type="number" min={1} max={1000} defaultValue={item?.maxMarks ?? 100} required /></label>
@@ -338,7 +333,7 @@ function AssignmentCard({ item, endpoint, scope, readOnly }: {
   return <article className="workspace-panel">
     <h3>{item.title}</h3>{item.instructions && <p className="course-description">{item.instructions}</p>}
     <p>{item.durationMinutes ? `Time limit: ${item.durationMinutes} min · `
-      : item.dueAt ? `Due ${new Date(item.dueAt).toLocaleString()} · ` : ''}{item.maxMarks} marks</p>
+      : item.dueAt ? `Due ${formatIndiaTime(item.dueAt)} · ` : ''}{item.maxMarks} marks</p>
     {!timed && item.hasAttachment && <PdfDownload endpoint={`${endpoint}/attachment`} label="Download question or instruction PDF" />}
     {item.formUrl && <p><a className="button-outline" href={item.formUrl} target="_blank" rel="noreferrer">Open Google Form</a></p>}
     {admin && <>

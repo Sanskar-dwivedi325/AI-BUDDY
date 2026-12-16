@@ -1,3 +1,4 @@
+import { formatIndiaTime } from '../india-time';
 import { useEffect, useRef, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { post } from '../identity/api';
@@ -46,7 +47,7 @@ export function CourseForum({ scope, course, thread }: { scope: Scope; course: s
   if (thread) return <Load<{ thread: Thread; replies: Reply[] }> endpoint={`${path}/${thread}?before=${before}`}>{({ thread: item, replies }) => <>
     <PageHeading title={item.title}><a href={path}>Back to discussions</a></PageHeading>
     <section className="workspace-panel">
-      <p className="muted">{item.author} · {new Date(item.createdAt).toLocaleString()}</p>
+      <p className="muted">{item.author} · {formatIndiaTime(item.createdAt)}</p>
       <p className="course-description">{item.body}</p>
       <AuthForm label="Post reply" onSubmit={async (fields) => {
         await post(`${path}/${thread}/replies`, { body: fields.get('reply') });
@@ -152,7 +153,7 @@ function ConversationMessages({ messages, peer, latest }: { messages: Message[];
     const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
     follow.current = scrollHeight - scrollTop - clientHeight < 48;
   }}>{messages.slice().reverse().map(msg => <li key={msg.id} data-outgoing={String(msg.senderId) !== peer}>
-    <strong>{msg.sender}</strong> · <time dateTime={msg.createdAt}>{new Date(msg.createdAt).toLocaleString()}</time>
+    <strong>{msg.sender}</strong> · <time dateTime={msg.createdAt}>{formatIndiaTime(msg.createdAt)}</time>
     <p className="course-description">{msg.body}</p>
   </li>)}</ul>;
 }
@@ -220,8 +221,7 @@ function NotificationRow({ item }: { item: Notice }) {
         <p>{item.courseTitle}{item.sender && <> · From {item.sender}</>}</p>
         {item.detail && <p className="course-description">{item.detail}</p>}
         {item.preview && <p className="course-description">{item.preview}</p>}
-        <p className="muted notice-time"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(undefined,
-          { dateStyle: 'medium', timeStyle: 'short' })}</time></p>
+        <p className="muted notice-time"><time dateTime={item.createdAt}>{formatIndiaTime(item.createdAt)}</time></p>
         <AuthForm label={read ? 'Mark as unread' : 'Mark as read'} onSubmit={() => markRead(!read)} />
         {openError && <p role="alert" className="form-error">{openError}</p>}
       </li>;

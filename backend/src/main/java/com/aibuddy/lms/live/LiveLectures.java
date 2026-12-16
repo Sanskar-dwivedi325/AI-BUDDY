@@ -1,5 +1,7 @@
 package com.aibuddy.lms.live;
 
+import com.aibuddy.lms.IndiaTime;
+
 import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -138,7 +140,7 @@ public class LiveLectures {
                 .param("description", input.description().strip()).param("start", Timestamp.from(start))
                 .param("duration", input.durationMinutes()).param("join", join).update(key, "id");
         notifications.students(course,"LECTURE_SCHEDULED","Live lecture scheduled",
-                input.title().strip() + "\n" + start + " (UTC), " + input.durationMinutes() + " minutes",
+                input.title().strip() + "\n" + IndiaTime.DATE_TIME.format(start) + ", " + input.durationMinutes() + " minutes",
                 "/live","lecture:" + key.getKey().longValue());
         return db.sql("SELECT * FROM live_lectures WHERE id=?").param(key.getKey().longValue())
                 .query(LiveLectures::view).single();

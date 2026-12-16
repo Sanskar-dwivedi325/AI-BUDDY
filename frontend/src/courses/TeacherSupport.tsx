@@ -1,3 +1,4 @@
+import { formatIndiaTime } from '../india-time';
 import { AuthForm } from '../identity/AuthForm';
 import { post } from '../identity/api';
 import { Load, PageHeading, Paging, Pill } from './course-ui';
@@ -24,10 +25,10 @@ export function TeacherSupport({ admin }: { admin: boolean }) {
       {!tickets.length ? <p>No requests on this page.</p> : <ul className="notice-list support-tickets">
         {tickets.map(item => <li key={item.id}>
           <header className="notice-heading"><strong>{item.subject}</strong><Pill>{item.reply ? 'Answered' : 'Awaiting reply'}</Pill></header>
-          <p className="muted">{admin && `${item.teacher} · `}{new Date(item.createdAt).toLocaleString()}</p>
+          <p className="muted">{admin && `${item.teacher} · `}{formatIndiaTime(item.createdAt)}</p>
           <p className="course-description">{item.body}</p>
           {item.reply && <div className="dashboard-live-event">
-            <strong>Admin reply</strong>{item.repliedAt && <small> · {new Date(item.repliedAt).toLocaleString()}</small>}
+            <strong>Admin reply</strong>{item.repliedAt && <small> · {formatIndiaTime(item.repliedAt)}</small>}
             <p className="course-description">{item.reply}</p>
           </div>}
           {admin && !item.reply && <AuthForm label="Send reply" onSubmit={async fields => {

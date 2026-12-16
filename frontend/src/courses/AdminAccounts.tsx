@@ -1,3 +1,4 @@
+import { formatIndiaTime } from '../india-time';
 import { AuthForm } from '../identity/AuthForm';
 import { normalizeProfileContact, ProfileContactFields } from '../identity/ProfileContactFields';
 import { post, put, remove } from '../identity/api';
@@ -56,7 +57,7 @@ export function ManageAccount({ person, directory }: { person: Person; directory
       <h3>Account audit history</h3>
       <Load<Audit[]> endpoint={`${endpoint}/audit`}>{rows => rows.length ? <ul>
         {rows.map(row => <li key={row.id}>{humanStatus(row.event)} · {row.actorName ?? 'System'} ·{' '}
-          <time dateTime={row.occurredAt}>{new Date(row.occurredAt).toLocaleString()}</time></li>)}
+          <time dateTime={row.occurredAt}>{formatIndiaTime(row.occurredAt)}</time></li>)}
       </ul> : <p>No account changes recorded.</p>}</Load>
     </section>
   </>;

@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.ZoneOffset;
+import com.aibuddy.lms.IndiaTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import javax.imageio.ImageIO;
@@ -48,7 +48,7 @@ final class CertificateArtwork {
     private static final Color MUTED = Color.decode("#694555");
     private static final Color BORDER = Color.decode("#BB7F96");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.ENGLISH)
-            .withZone(ZoneOffset.UTC);
+            .withZone(IndiaTime.ZONE);
 
     private CertificateArtwork() {}
 

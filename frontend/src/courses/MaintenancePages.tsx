@@ -1,3 +1,4 @@
+import { formatIndiaTime, indiaDateTimeInput, indiaTimeZone, parseIndiaDateTime } from '../india-time';
 import { useEffect, useState } from 'react';
 import { AuthForm, InputError } from '../identity/AuthForm';
 import { get, post, put } from '../identity/api';
@@ -10,36 +11,18 @@ type Announcement = Draft & { id: string; publishedAt: string | null; remindedAt
   status: 'SCHEDULED' | 'UPCOMING' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'; version: number };
 type Audit = { action: string; actor: string | null; occurredAt: string };
 const endpoint = '/admin/maintenance';
-const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function localInput(instant?: string | null) {
-  if (!instant) return undefined;
-  const date = new Date(instant);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 function instant(fields: FormData, name: string): string | null {
-  const input = String(fields.get(name) ?? '');
+  const input = fields.get(name);
   if (!input) return null;
-  const date = new Date(input);
-  if (!Number.isFinite(date.getTime()) || localInput(date.toISOString()) !== input) {
-    throw new InputError('Choose a valid local date and time. Some times do not exist during daylight saving changes.');
-  }
-  return date.toISOString();
-}
-
-function scheduleTime(value: string, zone: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    timeZoneName: 'shortOffset',
-  }).format(new Date(value));
+  const value = parseIndiaDateTime(input);
+  if (!value) throw new InputError('Choose a valid date and time in IST.');
+  return value;
 }
 
 function Schedule({ item }: { item: Draft }) {
   return <dl className="maintenance-times">
-    <div><dt>Starts</dt><dd>{scheduleTime(item.startsAt, item.timezone)}</dd></div>
-    <div><dt>Ends</dt><dd>{scheduleTime(item.endsAt, item.timezone)}</dd></div>
-    <div><dt>Timezone</dt><dd>{item.timezone}</dd></div>
+    <div><dt>Starts</dt><dd>{formatIndiaTime(item.startsAt)}</dd></div>
+    <div><dt>Ends</dt><dd>{formatIndiaTime(item.endsAt)}</dd></div>
   </dl>;
 }
 
@@ -79,19 +62,19 @@ export function MaintenanceNotice({ dashboard }: { dashboard: boolean }) {
   return <section className="workspace-panel maintenance-banner" aria-label="Scheduled maintenance">
     {visible.map(item => <article key={item.id}>
       <strong>{item.status === 'IN_PROGRESS' ? 'Maintenance in progress' : 'Upcoming maintenance'}: {item.title}</strong>
-      <p>{scheduleTime(item.startsAt, item.timezone)} – {scheduleTime(item.endsAt, item.timezone)} ({item.timezone})</p>
+      <p>{formatIndiaTime(item.startsAt)} – {formatIndiaTime(item.endsAt)}</p>
       <a href={`/maintenance?id=${item.id}`}>View announcement</a>
     </article>)}
   </section>;
 }
 
 export function PublicMaintenanceNotice() {
-  const [window, setWindow] = useState<{ endsAt: string; timezone: string }>();
+  const [window, setWindow] = useState<{ endsAt: string }>();
   useEffect(() => {
     let active = true;
     async function refresh() {
       try {
-        const [notice] = await get<{ endsAt: string; timezone: string }[]>('/maintenance/active');
+        const [notice] = await get<{ endsAt: string }[]>('/maintenance/active');
         if (active) setWindow(notice);
       } catch {
         // A notice cannot be fetched while the website itself is unavailable.
@@ -103,7 +86,7 @@ export function PublicMaintenanceNotice() {
   }, []);
   if (!window) return null;
   return <aside className="workspace-panel maintenance-banner public-maintenance" aria-label="Maintenance in progress">
-    <strong>Maintenance in progress.</strong> Expected to end {scheduleTime(window.endsAt, window.timezone)} ({window.timezone}).
+    <strong>Maintenance in progress.</strong> Expected to end {formatIndiaTime(window.endsAt)}.
   </aside>;
 }
 
@@ -128,8 +111,8 @@ export function AdminMaintenance() {
     <Load<Announcement[]> endpoint={endpoint} refreshMs={30_000}>
       {items => items.length ? items.map(item => <article className="workspace-panel edit-panel" key={item.id}>
         <AnnouncementCard item={item} />
-        {item.status === 'SCHEDULED' && item.announceAt && <p>Publish: {scheduleTime(item.announceAt, item.timezone)}</p>}
-        {item.reminderAt && <p>{item.remindedAt ? 'Reminder sent' : 'Reminder scheduled'}: {scheduleTime(item.reminderAt, item.timezone)}</p>}
+        {item.status === 'SCHEDULED' && item.announceAt && <p>Publish: {formatIndiaTime(item.announceAt)}</p>}
+        {item.reminderAt && <p>{item.remindedAt ? 'Reminder sent' : 'Reminder scheduled'}: {formatIndiaTime(item.reminderAt)}</p>}
         {item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && <>
           <details><summary>Edit announcement</summary><MaintenanceEditor key={item.version} item={item} /></details>
           <AuthForm label="Cancel announcement" onSubmit={async () => {
@@ -149,7 +132,7 @@ function AuditTrail({ id }: { id: string }) {
   return <details onToggle={event => setOpen(event.currentTarget.open)}><summary>Audit history</summary>
     {open && <Load<Audit[]> endpoint={`${endpoint}/${id}/audit`}>{items => <ul>
       {items.map((entry, index) => <li key={index}>{humanStatus(entry.action)} · {entry.actor ?? 'System'} ·{' '}
-        <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time></li>)}
+        <time dateTime={entry.occurredAt}>{formatIndiaTime(entry.occurredAt)}</time></li>)}
     </ul>}</Load>}
   </details>;
 }
@@ -167,24 +150,24 @@ function MaintenanceEditor({ item }: { item?: Announcement }) {
       const title = String(fields.get('title')).trim();
       const description = String(fields.get('description')).trim();
       if (!title || !description) throw new InputError('Enter a title and description.');
-      setPreview({ title, description, startsAt, endsAt, timezone: browserZone, announceAt, reminderAt });
+      setPreview({ title, description, startsAt, endsAt, timezone: indiaTimeZone, announceAt, reminderAt });
     }}>
       <label>Title<input name="title" defaultValue={item?.title} maxLength={160} required /></label>
       <label>Description<textarea name="description" rows={4} defaultValue={item?.description} maxLength={6000} required /></label>
-      <p className="muted">Dates use {browserZone}. The preview shows the UTC offset for each time.</p>
+      <p className="muted">All times are in IST (UTC+05:30).</p>
       <div className="maintenance-form-times">
-        <label>Maintenance start<input type="datetime-local" name="start" defaultValue={localInput(item?.startsAt)} required /></label>
-        <label>Maintenance end<input type="datetime-local" name="end" defaultValue={localInput(item?.endsAt)} required /></label>
+        <label>Maintenance start<input type="datetime-local" name="start" defaultValue={indiaDateTimeInput(item?.startsAt)} required /></label>
+        <label>Maintenance end<input type="datetime-local" name="end" defaultValue={indiaDateTimeInput(item?.endsAt)} required /></label>
         {!item?.publishedAt && <label>Publish at (optional; leave blank to publish now)
-          <input type="datetime-local" name="announce" defaultValue={localInput(item?.announceAt)} /></label>}
+          <input type="datetime-local" name="announce" defaultValue={indiaDateTimeInput(item?.announceAt)} /></label>}
         {!item?.remindedAt && <label>Send reminder at (optional)
-          <input type="datetime-local" name="remind" defaultValue={localInput(item?.reminderAt)} /></label>}
+          <input type="datetime-local" name="remind" defaultValue={indiaDateTimeInput(item?.reminderAt)} /></label>}
       </div>
     </AuthForm>
     {preview && <section className="workspace-panel maintenance-banner" aria-label="Announcement preview">
       <h3>{preview.title}</h3><p className="maintenance-description">{preview.description}</p><Schedule item={preview} />
-      {!item?.publishedAt && <p>Publish: {preview.announceAt ? scheduleTime(preview.announceAt, browserZone) : 'Immediately after confirmation'}</p>}
-      {preview.reminderAt && !item?.remindedAt && <p>Reminder: {scheduleTime(preview.reminderAt, browserZone)}</p>}
+      {!item?.publishedAt && <p>Publish: {preview.announceAt ? formatIndiaTime(preview.announceAt) : 'Immediately after confirmation'}</p>}
+      {preview.reminderAt && !item?.remindedAt && <p>Reminder: {formatIndiaTime(preview.reminderAt)}</p>}
       <AuthForm label={item?.publishedAt ? 'Confirm update' : preview.announceAt ? 'Confirm scheduled publication' : 'Confirm and publish'}
         onSubmit={async () => {
           if (item) await put(`${endpoint}/${item.id}`, { version: item.version, announcement: preview });

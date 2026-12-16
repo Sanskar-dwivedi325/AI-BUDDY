@@ -225,10 +225,11 @@ class CommunityService {
         return visibleNotices(user,"""
                 SELECT n.id,n.label,c.title,n.detail,s.full_name,
                        CASE WHEN CHAR_LENGTH(m.body)>160 THEN CONCAT(LEFT(m.body,160),'…') ELSE m.body END AS preview,
-                       n.target,n.created_at,n.read_at
+                       n.target,n.created_at,n.read_at,n.kind
                 ""","AND (:before=0 OR n.id<:before) ORDER BY n.id DESC LIMIT 30")
                 .param("before",before).query((row,index)->new Notice(row.getLong(1),row.getString(2),
-                row.getString(3),row.getString(4),row.getString(5),row.getString(6),row.getString(7),
+                row.getString(3),NotificationTimes.inIndiaTime(row.getString(10),row.getString(4)),
+                row.getString(5),row.getString(6),row.getString(7),
                 row.getTimestamp(8).toInstant(),row.getTimestamp(9)!=null)).list();
     }
 

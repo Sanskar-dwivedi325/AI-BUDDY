@@ -24,10 +24,39 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CertificateArtworkTest {
+    @Test
+    void signaturePlacementSurvivesCleaningAndMapsToTheDemoCertificateBox() throws Exception {
+        // The browser exports the full 204 × 69 pt box at 3 pixels per point, including its padding.
+        var placement = new BufferedImage(612, 207, BufferedImage.TYPE_INT_ARGB);
+        var graphics = placement.createGraphics();
+        try {
+            graphics.setColor(Color.BLACK);
+            graphics.fillRect(190, 70, 40, 16);
+        } finally {
+            graphics.dispose();
+        }
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(placement, "png", bytes);
+        byte[] saved = SavedCertificateSignatures.clean(
+                new MockMultipartFile("signature", "signature.png", "image/png", bytes.toByteArray()));
+        var savedImage = ImageIO.read(new ByteArrayInputStream(saved));
+        assertThat(savedImage.getWidth()).isEqualTo(612);
+        assertThat(savedImage.getHeight()).isEqualTo(207);
+        assertThat(savedImage.getRGB(0, 0) >>> 24).isZero();
+        assertThat(savedImage.getRGB(200, 75)).isEqualTo(Color.BLACK.getRGB());
+        try (var pdf = Loader.loadPDF(CertificateArtwork.render("Sample Learner", "Sample Course",
+                "https://example.invalid/certificate-demo", Instant.EPOCH, "", saved))) {
+            var page = new PDFRenderer(pdf).renderImage(0, 3);
+            assertThat(page.getRGB(122 * 3 + 200, 399 * 3 + 75)).isEqualTo(Color.BLACK.getRGB());
+            assertThat(page.getRGB(122 * 3 + 80, 399 * 3 + 75)).isNotEqualTo(Color.BLACK.getRGB());
+        }
+    }
+
     @Test
     void keepsLegacySignatureInkAndRendersAScannableQrWithoutPrintedId() throws Exception {
         var originalImage = new BufferedImage(240, 80, BufferedImage.TYPE_INT_RGB);
@@ -68,9 +97,10 @@ class CertificateArtworkTest {
                     .doesNotContain("Verification ID", "retired-fixture");
         }
         try (var document = Loader.loadPDF(CertificateArtwork.render("Example Learner", "Database Systems", url,
-                Instant.EPOCH, "", signature))) {
+                Instant.parse("2026-12-16T20:00:00Z"), "", signature))) {
             assertThat(new PDFTextStripper().getText(document))
-                    .contains("Example Learner", "Database Systems").doesNotContain("Verification ID", "61770342");
+                    .contains("Example Learner", "Database Systems", "17 December 2026")
+                    .doesNotContain("Verification ID", "61770342");
             var link = (PDAnnotationLink) document.getPage(0).getAnnotations().getFirst();
             assertThat(((PDActionURI) link.getAction()).getURI()).isEqualTo(url);
             var full = new PDFRenderer(document).renderImage(0, 3);

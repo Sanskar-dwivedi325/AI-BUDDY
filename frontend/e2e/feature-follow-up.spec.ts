@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-test.use({ timezoneId: 'Asia/Kolkata' });
+test.use({ timezoneId: 'America/Los_Angeles' });
 
 async function workspace(page: Page, role: 'STUDENT' | 'TEACHER' | 'ADMIN') {
   await page.route('**/api/v1/**', route => route.fulfill({ json: [] }));
@@ -90,7 +90,9 @@ test('maintenance is previewed and confirmed separately, and the dashboard shows
     sent++;
     const { requestId, announcement } = route.request().postDataJSON();
     expect(announcement.description).toBe('Save your work before the service window.');
-    expect(announcement.timezone).toMatch(/^Asia\/(Kolkata|Calcutta)$/);
+    expect(announcement.timezone).toBe('Asia/Kolkata');
+    expect(announcement.startsAt).toBe('2029-12-15T12:30:00.000Z');
+    expect(announcement.endsAt).toBe('2029-12-15T13:30:00.000Z');
     const item = { ...announcement, id: requestId, status: 'UPCOMING', version: 1, publishedAt: new Date().toISOString() };
     items = [item];
     return route.fulfill({ json: item });
@@ -103,7 +105,7 @@ test('maintenance is previewed and confirmed separately, and the dashboard shows
   await page.getByLabel('Maintenance end').fill('2029-12-15T19:00');
   await page.getByRole('button', { name: 'Preview announcement' }).click();
   const preview = page.getByRole('region', { name: 'Announcement preview' });
-  await expect(preview).toContainText(/Asia\/(Kolkata|Calcutta)/);
+  await expect(preview).toContainText(/6:00\s*pm IST/i);
   expect(sent).toBe(0);
   for (const [width, height] of [[1600, 1000], [1440, 900]]) {
     await page.setViewportSize({ width, height });
@@ -201,7 +203,7 @@ test('a teacher can save a private signature and choose it when issuing', async 
     return route.fulfill({ status: 204 });
   });
   await page.goto('/teacher/certificates');
-  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Upload signature' })).toBeVisible();
   const pad = page.locator('.certificate-signature-pad');
   await pad.scrollIntoViewIfNeeded();
   const box = (await pad.boundingBox())!;
@@ -209,6 +211,7 @@ test('a teacher can save a private signature and choose it when issuing', async 
   await page.mouse.down();
   await page.mouse.move(box.x + 100, box.y + 35, { steps: 3 });
   await page.mouse.up();
+  await page.getByRole('button', { name: 'Align on certificate' }).click();
   await page.getByRole('checkbox', { name: /authorized to use this signature/ }).check();
   await page.getByRole('button', { name: 'Save signature' }).click();
   await expect(page.getByRole('button', { name: 'Replace saved signature' })).toBeVisible();
@@ -224,10 +227,8 @@ test('a teacher can save a private signature and choose it when issuing', async 
     route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fulfill({ json: {} }));
   await page.goto(course);
   await page.getByText('Issue certificate', { exact: true }).click();
-  const method = page.getByRole('combobox', { name: 'Signature method', exact: true });
-  await expect(method.getByRole('option')).toHaveText(['Draw a signature', 'Upload and adjust a signature', 'Use my saved signature']);
-  await method.selectOption('saved');
-  await page.getByRole('checkbox', { name: /authorized to use this signature/ }).check();
+  await expect(page.getByRole('button', { name: 'Use saved signature' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('checkbox', { name: /authorized to use this signature/ })).toHaveCount(0);
   page.once('dialog', dialog => dialog.accept());
   const issuance = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith(course));
   await page.getByRole('button', { name: 'Confirm issue certificate' }).click();

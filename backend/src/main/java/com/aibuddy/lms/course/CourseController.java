@@ -1,5 +1,7 @@
 package com.aibuddy.lms.course;
 
+import com.aibuddy.lms.IndiaTime;
+
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -277,10 +279,10 @@ class CourseController {
 
     @GetMapping("/teacher/dashboard")
     Dashboard teacherHome(@AuthenticationPrincipal SessionIdentity teacher,
-                          @RequestParam(defaultValue = "UTC") String timeZone) {
+                          @RequestParam(defaultValue = "") String timeZone) {
         ZoneId zone;
         try {
-            zone = ZoneId.of(timeZone);
+            zone = timeZone.isEmpty() ? IndiaTime.ZONE : ZoneId.of(timeZone);
         } catch (DateTimeException invalid) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone.");
         }

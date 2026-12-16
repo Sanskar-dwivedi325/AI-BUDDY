@@ -7,9 +7,8 @@ import java.sql.Types;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import com.aibuddy.lms.IndiaTime;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 import jakarta.validation.constraints.NotBlank;
@@ -41,7 +40,6 @@ class MaintenanceService {
     }
     record History(String action,String actor,Instant occurredAt) {}
     record ActiveWindow(Instant endsAt,String timezone) {}
-    private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("d MMM uuuu, HH:mm z (XXX)",Locale.ENGLISH);
     private final JdbcClient db;
     private final CourseNotifications notifications;
     private final TransactionTemplate tx;
@@ -172,10 +170,8 @@ class MaintenanceService {
     }
 
     private void send(Announcement entry,String action,String kind,String label) {
-        ZoneId zone=ZoneId.of(entry.timezone());
         String detail=entry.title() + "\n\n" + entry.description() + "\n\nStart: "
-                + DISPLAY.format(entry.startsAt().atZone(zone)) + "\nEnd: " + DISPLAY.format(entry.endsAt().atZone(zone))
-                + "\nTimezone: " + zone.getId();
+                + IndiaTime.DATE_TIME.format(entry.startsAt()) + "\nEnd: " + IndiaTime.DATE_TIME.format(entry.endsAt());
         String prefix="maintenance:" + entry.id() + ":";
         notifications.maintenance(prefix + "published",prefix + action,kind,label,detail,"/maintenance?id=" + entry.id());
     }

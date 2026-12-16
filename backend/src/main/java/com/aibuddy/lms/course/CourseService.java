@@ -7,7 +7,7 @@ import java.sql.Types;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
+import com.aibuddy.lms.IndiaTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.Locale;
@@ -453,7 +453,7 @@ public class CourseService {
     }
 
     private List<DailyActivity> weeklyActivity(long student) {
-        var monday = LocalDate.now(ZoneOffset.UTC).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        var monday = LocalDate.now(IndiaTime.ZONE).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         var nextMonday = monday.plusWeeks(1);
         var counts = db.sql("""
                 SELECT p.completed_at FROM lesson_progress p
@@ -464,9 +464,9 @@ public class CourseService {
                   AND
                 """ + ACTIVE_ENROLLMENT)
                 .param("actor", student)
-                .param("start", Timestamp.from(monday.atStartOfDay().toInstant(ZoneOffset.UTC)))
-                .param("end", Timestamp.from(nextMonday.atStartOfDay().toInstant(ZoneOffset.UTC)))
-                .query((row, index) -> row.getTimestamp("completed_at").toInstant().atOffset(ZoneOffset.UTC).toLocalDate())
+                .param("start", Timestamp.from(monday.atStartOfDay(IndiaTime.ZONE).toInstant()))
+                .param("end", Timestamp.from(nextMonday.atStartOfDay(IndiaTime.ZONE).toInstant()))
+                .query((row, index) -> row.getTimestamp("completed_at").toInstant().atZone(IndiaTime.ZONE).toLocalDate())
                 .list().stream().collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
         return monday.datesUntil(nextMonday).map(day -> new DailyActivity(day, counts.getOrDefault(day, 0L))).toList();
     }

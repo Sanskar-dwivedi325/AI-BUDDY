@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+test.use({ timezoneId: 'America/Los_Angeles' });
+
 test('notification shows the course and message, links to the conversation, and can be marked read', async ({ page }) => {
   const read = new Set<number>();
   const course = '/teacher/courses/4';
@@ -39,6 +41,7 @@ test('notification shows the course and message, links to the conversation, and 
   });
   await expect(row(1).getByText('Introduction to AI · From Example Student')).toBeVisible();
   await expect(row(1).getByText('Can you clarify the assignment?')).toBeVisible();
+  await expect(row(1).locator('time')).toHaveText(/3:30\s*pm IST/i);
   await expect(row(1).getByRole('link')).toHaveAttribute('href', new URL(`${target}&from=notification`, page.url()).href);
   await row(1).getByRole('button', { name: 'Mark as read' }).click();
   await expect(row(1)).toHaveAttribute('data-unread', 'false');

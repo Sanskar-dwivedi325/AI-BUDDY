@@ -1,3 +1,4 @@
+import { formatIndiaTime, indiaTimeZone } from '../india-time';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Profile } from '../identity/api';
@@ -51,7 +52,7 @@ function UpcomingLectures({ lectures }: { lectures: UpcomingLecture[] }) {
       <div className="dashboard-live-event linked-panel">
         <h3><a className="stretched-course-link" href={`/student/courses/${lecture.courseId}/live`}>{lecture.title}</a></h3>
         <p className="muted">{lecture.courseTitle}</p>
-        <p><time dateTime={lecture.beginsAt}>{new Date(lecture.beginsAt).toLocaleString()}</time> · {lecture.durationMinutes} min</p>
+        <p><time dateTime={lecture.beginsAt}>{formatIndiaTime(lecture.beginsAt)}</time> · {lecture.durationMinutes} min</p>
       </div>
     }</DashboardSlides> : <p className="muted">No upcoming live lectures in your enrolled courses.</p>}
     <a href="/student/live">View live lectures</a>
@@ -66,7 +67,7 @@ function WeeklyActivity({ days }: { days: DailyActivity[] }) {
       <span className="dashboard-panel-icon" aria-hidden="true">▥</span>
       <div>
         <h3 id="weekly-activity-title">Weekly activity</h3>
-        <p>{activeDays} of 7 days active · Lessons completed (UTC)</p>
+      <p>{activeDays} of 7 days active · Lessons completed (IST)</p>
       </div>
     </figcaption>
     <ol className="weekly-activity-bars">
@@ -100,8 +101,7 @@ function Panel({ title, children, icon, href }: { title: string; children: React
 }
 
 export function DashboardPage({ profile }: { profile: Profile }) {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const endpoint = profile.role === 'TEACHER' ? `/teacher/dashboard?timeZone=${encodeURIComponent(timeZone)}`
+  const endpoint = profile.role === 'TEACHER' ? `/teacher/dashboard?timeZone=${encodeURIComponent(indiaTimeZone)}`
     : `/${profile.role.toLowerCase()}/dashboard`;
   return <Load<Dashboard> endpoint={endpoint} loading="Loading your dashboard…"
     refreshMs={profile.role === 'ADMIN' ? undefined : dashboardRefreshMs}>{data =>
@@ -211,7 +211,7 @@ function AdminDashboard({ data }: { data: Dashboard }) {
           <ul className="activity-list">{data.activity.map((entry, index) => <li key={`${entry.occurredAt}-${index}`}>
             <strong>{activityLabel[entry.action] ?? 'Course activity'}</strong>
             <p>{entry.courseTitle}</p>
-            <time dateTime={entry.occurredAt}>{new Date(entry.occurredAt).toLocaleString()}</time>
+            <time dateTime={entry.occurredAt}>{formatIndiaTime(entry.occurredAt)}</time>
           </li>)}</ul>}
       </Panel>
     </div>

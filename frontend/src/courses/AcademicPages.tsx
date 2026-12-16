@@ -1,9 +1,10 @@
+import { formatIndiaDate, formatIndiaTime } from '../india-time';
 import { useEffect, useRef, useState } from 'react';
 import { AuthForm } from '../identity/AuthForm';
 import { IdentityLayout } from '../identity/IdentityPages';
 import { ApiError, get, post, postForm } from '../identity/api';
 import { certificateCriteria, humanStatus, Load, PageHeading, Paging, Pill } from './course-ui';
-import { CertificateSignature, signatureImage } from './CertificateSignature';
+import { CertificateSignature, saveSignature, signatureImage } from './CertificateSignature';
 
 type Certificate = { id: string; courseTitle: string; issuedAt: string; revoked: boolean; replacesId?: string | null };
 type Result = { completed: number; total: number; required: number | null };
@@ -42,7 +43,7 @@ export function PublicCertificate() {
       : result === 'unavailable' ? <p role="alert">Verification is temporarily unavailable. Open the QR code again to retry.</p>
       : !result ? <p role="status">Checking certificate…</p>
       : <div role="status"><Pill tone="positive">Valid certificate</Pill>
-        <h2>{result.courseTitle}</h2><p>Issued {new Date(result.issuedAt).toLocaleDateString()}</p>
+        <h2>{result.courseTitle}</h2><p>Issued {formatIndiaDate(result.issuedAt)}</p>
       </div>}
   </IdentityLayout>;
 }
@@ -102,13 +103,15 @@ export function Certificates({ scope, course }: { scope: 'admin' | 'student' | '
 function CertificateRoster({ course, endpoint, admin }: { course: string; endpoint: string; admin: boolean }) {
   const after = new URLSearchParams(location.search).get('after') ?? '0';
   const [saved, setSaved] = useState(false);
+  const [signatureVersion, setSignatureVersion] = useState(0);
+  const signatureEndpoint = `/${admin ? 'admin' : 'teacher'}/certificates/signature`;
   useEffect(() => {
     let active = true;
-    void get<{ saved: boolean }>(`/${admin ? 'admin' : 'teacher'}/certificates/signature`)
-      .then(result => { if (active) setSaved(result.saved === true); })
+    void get<{ saved: boolean }>(signatureEndpoint)
+      .then(result => { if (active && result.saved) setSaved(true); })
       .catch(() => { /* Drawing remains available. */ });
     return () => { active = false; };
-  }, [admin]);
+  }, [signatureEndpoint]);
   return <section className="workspace-panel certificate-roster">
     <header className="panel-heading"><h2>Student certificate status</h2>
       {admin && <a href={`/admin/courses/${course}/edit#certificate-eligibility`}>Edit eligibility criteria</a>}
@@ -126,13 +129,18 @@ function CertificateRoster({ course, endpoint, admin }: { course: string; endpoi
             return <tr key={id}><td>{name}</td><td><Pill>{statuses[eligibility.status]}</Pill>
               <details><summary>View criteria</summary><CriteriaResults result={eligibility} /></details>
             </td><td>{eligibility.issuedAt && <p>
-              {eligibility.issuerName} · {new Date(eligibility.issuedAt).toLocaleString()} ·{' '}
+              {eligibility.issuerName} · {formatIndiaTime(eligibility.issuedAt)} ·{' '}
               {eligibility.issuanceMode === 'LEGACY' ? 'Legacy record' : humanStatus(eligibility.issuanceMode ?? '')}
             </p>}
               {!admin && eligibility.status === 'ISSUED' && eligibility.certificateId &&
                 <CertificateActions endpoint={`${endpoint}/${eligibility.certificateId}/download`} />}
               {canIssue && <IssueCertificate key={reissueOf ?? 'new'} endpoint={endpoint} studentId={id}
-                name={name} override={override} reissueOf={reissueOf ?? undefined} saved={saved} />}
+                name={name} override={override} reissueOf={reissueOf ?? undefined} saved={saved}
+                signatureEndpoint={signatureEndpoint} signatureVersion={signatureVersion}
+                onSaved={() => {
+                  setSaved(true);
+                  setSignatureVersion(version => version + 1);
+                }} />}
             </td></tr>;
           })}</tbody>
         </table></div> : <p>No active enrolled students.</p>}
@@ -143,27 +151,38 @@ function CertificateRoster({ course, endpoint, admin }: { course: string; endpoi
   </section>;
 }
 
-function IssueCertificate({ endpoint, studentId, name, override, reissueOf, saved }: {
+function IssueCertificate({ endpoint, studentId, name, override, reissueOf, saved, signatureEndpoint,
+  signatureVersion, onSaved }: {
   endpoint: string; studentId: number; name: string; override: boolean; reissueOf?: string; saved: boolean;
+  signatureEndpoint: string; signatureVersion: number; onSaved: () => void;
 }) {
   const [drawn, setDrawn] = useState<Blob>();
   const action = reissueOf ? 'Reissue' : 'Issue';
   const label = override ? `${action} with admin override` : `${action} certificate`;
   return <details className="certificate-signature">
     <summary>{label}</summary>
-    <AuthForm label={`Confirm ${label.toLowerCase()}`} onSubmit={async fields => {
-      const useSavedSignature = fields.get('signatureMode') === 'saved';
-      const image = useSavedSignature ? undefined : signatureImage(drawn);
-      const condition = override ? ' despite unmet eligibility requirements' : '';
-      if (!confirm(`${action} a certificate for ${name}${condition}?`)) return;
-      const data = new FormData();
-      data.set('certificate', new Blob([JSON.stringify({ studentId, override, reissueOf, useSavedSignature })], { type: 'application/json' }));
-      if (image) data.set('signature', image, 'signature.png');
-      await postForm(endpoint, data);
-      location.reload();
-    }}>
+    <AuthForm label={`Confirm ${label.toLowerCase()}`}
+      secondaryAction={drawn ? { label: saved ? 'Replace saved signature' : 'Save signature', value: 'saveSignature' } : undefined}
+      onSubmit={async fields => {
+        if (fields.get('formAction') === 'saveSignature') {
+          if (saved && !confirm('Replace your saved signature? Issued PDFs will not change.')) return;
+          await saveSignature(signatureEndpoint, drawn);
+          onSaved();
+          return 'Signature saved privately. No certificate was issued.';
+        }
+        const useSavedSignature = fields.get('signatureMode') === 'saved';
+        const image = useSavedSignature ? undefined : signatureImage(drawn);
+        const condition = override ? ' despite unmet eligibility requirements' : '';
+        if (!confirm(`${action} a certificate for ${name}${condition}?`)) return;
+        const data = new FormData();
+        data.set('certificate', new Blob([JSON.stringify({ studentId, override, reissueOf, useSavedSignature })], { type: 'application/json' }));
+        if (image) data.set('signature', image, 'signature.png');
+        await postForm(endpoint, data);
+        location.reload();
+      }}>
       {reissueOf && <p>The replacement will have a new ID. The revoked ID will remain invalid.</p>}
-      <CertificateSignature onSignature={setDrawn} saved={saved} />
+      <CertificateSignature onSignature={setDrawn}
+        savedImage={saved ? `/api/v1${signatureEndpoint}/image?v=${signatureVersion}` : undefined} />
     </AuthForm>
   </details>;
 }
@@ -228,7 +247,7 @@ function CertificateRow({ item, endpoint, scope }: { item: Certificate; endpoint
   return <li>
     <header className="panel-heading"><div>
       <h3>{item.courseTitle}</h3>
-      <p className="muted"><time dateTime={item.issuedAt}>{new Date(item.issuedAt).toLocaleDateString()}</time></p>
+      <p className="muted"><time dateTime={item.issuedAt}>{formatIndiaDate(item.issuedAt)}</time></p>
     </div><Pill tone={item.revoked ? '' : 'positive'}>{item.revoked ? 'Revoked' : 'Issued'}</Pill></header>
     {item.replacesId && <p className="muted">Replaces a revoked certificate</p>}
     {!item.revoked && <CertificateActions endpoint={downloadEndpoint} />}

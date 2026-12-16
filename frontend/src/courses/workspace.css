@@ -177,7 +177,6 @@
 .maintenance-form-times { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
 .maintenance-editor > section { margin-top: 1rem; }
 .certificate-preview { display: grid; justify-items: start; gap: .65rem; }
-.saved-signature-image { display: block; max-width: min(100%, 19rem); max-height: 7rem; margin: .75rem 0; }
 .public-maintenance { margin: .75rem auto; width: min(70rem, calc(100% - 2rem)); }
 
 .message-workspace {
@@ -307,8 +306,35 @@
 .certificate-roster td details { margin-top: .55rem; }
 .certificate-signature form { margin-top: .85rem; }
 .certificate-signature small { display: block; color: var(--muted); margin: .4rem 0 .8rem; }
-.signature-editor { display: grid; gap: .55rem; max-width: 30rem; margin-block: .75rem; }
-.signature-editor input[type="range"] { width: 100%; accent-color: var(--accent); }
+.signature-background-review { margin-block: .75rem; max-width: 30rem; }
+.signature-transparency {
+  display: grid; place-items: center; min-height: 7rem; margin-bottom: .75rem; padding: .75rem;
+  border: 1px solid var(--control-line); border-radius: .55rem;
+  background: conic-gradient(#e1dddd 25%, #fff 0 50%, #e1dddd 0 75%, #fff 0) 0 0 / 1rem 1rem;
+}
+.signature-transparency canvas { max-width: 100%; height: auto; max-height: 12rem; object-fit: contain; }
+.signature-editor {
+  display: flex; flex-wrap: wrap; align-items: start; gap: .85rem; margin-block: .75rem;
+}
+.signature-demo { flex: 1 1 24rem; min-width: 0; max-width: 40rem; margin: .75rem 0; }
+.signature-editor .signature-demo { margin: 0; }
+.signature-demo figcaption { margin-bottom: .45rem; font-weight: 650; }
+.signature-demo-sheet { position: relative; }
+.signature-demo-sheet > img:first-child { display: block; width: 100%; height: auto; }
+/* PDF page: 792 × 612 pt. Signature box: x=122, top=399, width=204, height=69 pt. */
+.signature-placement-slot {
+  position: absolute; left: 15.404%; top: 65.196%; width: 25.758%; height: 11.275%;
+}
+.signature-placement-pad { cursor: grab; touch-action: none; outline: 1px dashed var(--accent); }
+.signature-placement-pad:active { cursor: grabbing; }
+.signature-placement-pad:focus-visible { outline: 2px solid var(--accent); }
+.saved-demo-signature { object-fit: contain; object-position: center bottom; }
+.signature-adjustments { flex: 1 1 12rem; min-width: 0; max-width: 28rem; }
+.certificate-signature [aria-pressed="true"] { border-color: var(--accent); background: var(--surface); }
+.signature-editor input[type="range"] {
+  width: 100%; box-sizing: border-box; padding: .15rem 0; border: 0; background: none;
+  accent-color: var(--accent);
+}
 .certificate-signature-pad + button { margin-top: .6rem; }
 .certificate-revoke { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid var(--line); }
 .workspace-button, .workspace-actions .button-outline, .page-heading .button-outline {
