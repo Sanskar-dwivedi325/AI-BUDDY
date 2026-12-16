@@ -6,6 +6,20 @@ import { AuthForm, confirmedPassword, EmailField, NameField, PasswordFields } fr
 import { ApiError, homeFor, post } from './api';
 import type { Profile } from './api';
 import { ThemeToggle } from '../ThemeToggle';
+import { GoogleLogin } from './GoogleLogin';
+
+function finishLogin(profile: Profile) {
+  if (profile.displacedDevice) sessionStorage.setItem('ai-buddy-displaced-device', profile.displacedDevice);
+  else sessionStorage.removeItem('ai-buddy-displaced-device');
+  const next = new URLSearchParams(location.search).get('next');
+  const home = homeFor(profile.role);
+  const destination = next?.startsWith('/') ? URL.parse(next, location.origin) : null;
+  const scoped = destination && destination.origin === location.origin && (
+    destination.pathname.startsWith(`${home}/`) || destination.pathname === home ||
+    ['/maintenance', '/notifications', '/account/profile', '/account/security'].includes(destination.pathname)
+  );
+  location.assign(scoped ? destination.href : home);
+}
 
 const verificationEmailKey = 'ai-buddy-verification-email';
 const linkPaths = ['/verify-email', '/activate-teacher', '/activate-admin', '/reset-password'];
@@ -69,16 +83,7 @@ export function IdentityPage({ path }: { path: string }) {
       return <IdentityLayout title="Welcome back" intro="Sign in to your AI Buddy workspace.">
         <AuthForm label="Sign in" onSubmit={async (f) => {
           const profile = await post<Profile>('/auth/login', { email: f.get('email'), password: f.get('password') });
-          if (profile.displacedDevice) sessionStorage.setItem('ai-buddy-displaced-device', profile.displacedDevice);
-          else sessionStorage.removeItem('ai-buddy-displaced-device');
-          const next = new URLSearchParams(location.search).get('next');
-          const home = homeFor(profile.role);
-          const destination = next?.startsWith('/') ? URL.parse(next, location.origin) : null;
-          const scoped = destination && destination.origin === location.origin && (
-            destination.pathname.startsWith(`${home}/`) || destination.pathname === home ||
-            ['/maintenance', '/notifications', '/account/profile', '/account/security'].includes(destination.pathname)
-          );
-          location.assign(scoped ? destination.href : home);
+          finishLogin(profile);
         }}>
           {new URLSearchParams(location.search).get('session') === 'ended' &&
             <p role="status">Your session ended. Sign in again to continue.</p>}
@@ -90,6 +95,7 @@ export function IdentityPage({ path }: { path: string }) {
             <a href="/register">New student? Create an account</a>
             <a href="/courses">Browse courses</a></p>
         </AuthForm>
+        <GoogleLogin onSuccess={finishLogin} />
       </IdentityLayout>;
     case '/register':
       return <IdentityLayout title="Create your student account" intro="Start learning with AI Buddy.">

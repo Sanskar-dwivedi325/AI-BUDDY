@@ -393,6 +393,10 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 
 .identity-header .workspace-actions .button-outline { background: var(--accent); color: #fff; }
 .identity-header .workspace-actions .button-outline:hover { background: var(--accent-hover); }
+.login-divider { display: flex; align-items: center; gap: .85rem; margin: .95rem 0; color: var(--muted); font-size: .85rem; }
+.login-divider::before, .login-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.google-login > div:not([hidden]):not(.login-divider) { display: grid; justify-items: center; text-align: center; }
+.google-login iframe { max-width: 100%; }
 
 .teacher-list {
   list-style: none;

@@ -78,6 +78,14 @@ class IdentityIT {
     @TestConfiguration(proxyBeanMethods = false)
     static class DisposableDatabase {
         @Bean
+        @org.springframework.context.annotation.Primary
+        GoogleSignIn fixtureGoogle(org.springframework.data.redis.core.StringRedisTemplate redis) {
+            return new GoogleSignIn("fixture-client", redis,
+                    org.springframework.security.oauth2.jwt.NimbusJwtDecoder.withPublicKey(
+                            (java.security.interfaces.RSAPublicKey) GOOGLE_KEY.getPublic()).build());
+        }
+
+        @Bean
         @ServiceConnection
         MySQLContainer mysql() {
             return new MySQLContainer("mysql:8.4.9")
@@ -241,6 +249,68 @@ class IdentityIT {
             assertThat(student.get(path + "/photo").statusCode()).isEqualTo(404);
             assertThat(student.login(studentEmail, START_PASSWORD).statusCode()).isEqualTo(200);
         }
+    }
+
+    @Test
+    void googleLoginValidatesTheTokenAndUsesTheExistingVerifiedAccount() throws Exception {
+        String email = uniqueEmail();
+        try (var browser = new Client(); var other = new Client()) {
+            String path = AUTH + "/google";
+            assertThat(browser.postWithoutCsrf(path, Map.of("credential", "invalid")).statusCode()).isEqualTo(403);
+            String nonce = JSON.readTree(browser.post(path + "/challenge", null).body()).path("nonce").asString();
+            var token = googleToken(nonce, email, "fixture-client", "subject-one", true);
+            assertThat(browser.post(path, googleToken(nonce, email, "another-client", "subject-one", true)).statusCode()).isEqualTo(401);
+            assertThat(browser.post(path, googleToken(nonce, email, "fixture-client", "subject-one", false)).statusCode()).isEqualTo(401);
+            assertThat(other.post(path, token).statusCode()).isEqualTo(401);
+            assertThat(browser.post(path, token).statusCode()).isEqualTo(401);
+            assertThat(browser.post(AUTH + "/register", registration(email)).statusCode()).isEqualTo(202);
+            nonce = JSON.readTree(browser.post(path + "/challenge", null).body()).path("nonce").asString();
+            assertThat(browser.post(path, googleToken(nonce, email, "fixture-client", "subject-one", true)).statusCode()).isEqualTo(401);
+            var verification = mailToken(email, "Verify your AI Buddy email", null);
+            assertThat(browser.post(AUTH + "/verify-email", Map.of("token", verification)).statusCode()).isEqualTo(204);
+            nonce = JSON.readTree(browser.post(path + "/challenge", null).body()).path("nonce").asString();
+            String before = browser.sessionCookie();
+            token = googleToken(nonce, email, "fixture-client", "subject-one", true);
+            assertThat(browser.post(path, token).body()).contains("\"role\":\"STUDENT\"");
+            assertThat(browser.sessionCookie()).isNotEqualTo(before);
+            assertThat(browser.get("/admin/session").statusCode()).isEqualTo(403);
+            assertThat(browser.get("/admin/dashboard/summary").statusCode()).isEqualTo(403);
+            assertThat(browser.post(path, token).statusCode()).isEqualTo(401);
+            nonce = JSON.readTree(other.post(path + "/challenge", null).body()).path("nonce").asString();
+            assertThat(other.post(path, googleToken(nonce, email, "fixture-client", "subject-two", true)).statusCode()).isEqualTo(401);
+            nonce = JSON.readTree(other.post(path + "/challenge", null).body()).path("nonce").asString();
+            assertThat(other.post(path, googleToken(nonce, email, "fixture-client", "subject-one", true)).statusCode()).isEqualTo(200);
+            assertThat(browser.get("/student/session").statusCode()).isEqualTo(401);
+            assertThat(browser.login(email, START_PASSWORD).statusCode()).isEqualTo(200);
+            assertThat(other.login(adminEmail, START_PASSWORD).statusCode()).isEqualTo(200);
+            var summary = other.get("/admin/dashboard/summary");
+            assertThat(summary.statusCode()).isEqualTo(200);
+            assertThat(summary.body()).contains("recentEnrollments", "topCourses", "teachers");
+        }
+    }
+
+    private static final java.security.KeyPair GOOGLE_KEY = signingKey();
+
+    private static java.security.KeyPair signingKey() {
+        try {
+            var generator = java.security.KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            return generator.generateKeyPair();
+        } catch (java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static Map<String, String> googleToken(String nonce, String email, String audience,
+                                                    String subject, boolean verified) throws Exception {
+        var claims = new com.nimbusds.jwt.JWTClaimsSet.Builder().issuer("https://accounts.google.com")
+                .subject(subject).audience(audience).issueTime(new java.util.Date())
+                .expirationTime(java.util.Date.from(java.time.Instant.now().plusSeconds(300)))
+                .claim("email", email).claim("email_verified", verified).claim("hd", "example.invalid")
+                .claim("nonce", nonce).build();
+        var jwt = new com.nimbusds.jwt.SignedJWT(new com.nimbusds.jose.JWSHeader(com.nimbusds.jose.JWSAlgorithm.RS256), claims);
+        jwt.sign(new com.nimbusds.jose.crypto.RSASSASigner(GOOGLE_KEY.getPrivate()));
+        return Map.of("credential", jwt.serialize());
     }
 
     @Test

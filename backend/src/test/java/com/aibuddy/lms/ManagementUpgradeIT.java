@@ -59,7 +59,9 @@ class ManagementUpgradeIT {
                     """).update();
 
             var latest = Flyway.configure().dataSource(source).load();
-            assertThat(latest.migrate().migrationsExecuted).isEqualTo(8);
+            assertThat(latest.migrate().migrationsExecuted).isEqualTo(9);
+            assertThat(db.sql("SELECT COUNT(*) FROM users WHERE google_subject IS NOT NULL")
+                    .query(Integer.class).single()).isZero();
             latest.validate();
             assertThat(db.sql("SELECT status FROM courses WHERE id=1 AND deleted_at IS NULL AND NOT criteria_configured")
                     .query(String.class).single()).isEqualTo("ARCHIVED");

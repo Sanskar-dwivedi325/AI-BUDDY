@@ -173,6 +173,14 @@ class IdentityStore {
                 .params(session, device, id).update();
     }
 
+    boolean bindGoogleSubject(long userId, String subject) {
+        return db.sql("""
+                UPDATE users SET google_subject = ?
+                WHERE id = ? AND status = 'ACTIVE' AND verified_at IS NOT NULL AND deleted_at IS NULL
+                    AND (google_subject IS NULL OR google_subject = ?)
+                """).params(subject, userId, subject).update() == 1;
+    }
+
     void replacePendingPassword(long id, String hash) {
         db.sql("UPDATE users SET password_hash = ? WHERE id = ? AND status = 'PENDING'").params(hash, id).update();
     }
@@ -203,7 +211,7 @@ class IdentityStore {
         db.sql("""
                 UPDATE users SET deleted_at=CURRENT_TIMESTAMP(6), email=?, full_name='Deleted account',
                     password_hash=NULL, contact_email=NULL, contact_phone=NULL, profile_photo=NULL,
-                    certificate_signature=NULL, verified_at=NULL
+                    certificate_signature=NULL, google_subject=NULL, verified_at=NULL
                 WHERE id=?
                 """).params("deleted-" + java.util.UUID.randomUUID() + "@account.invalid", id).update();
         db.sql("DELETE FROM zoom_hosts WHERE teacher_id=?").param(id).update();

@@ -55,6 +55,7 @@ class IdentityController {
                         @NotBlank @Email @jakarta.validation.constraints.Pattern(regexp=IdentityRules.DOTTED_EMAIL) @Size(max = 254) String email,
                         @NotBlank @Size(max = 72) String password, @AssertTrue boolean acceptedTerms) {}
     record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 72) String password) {}
+    record GoogleLogin(@NotBlank @Size(max = 8192) String credential) {}
     record EmailRequest(@NotBlank @Email @Size(max = 254) String email) {}
     record TokenRequest(@NotBlank @Pattern(regexp = TOKEN_PATTERN) String token) {}
     record TokenPassword(@NotBlank @Pattern(regexp = TOKEN_PATTERN) String token,
@@ -86,14 +87,16 @@ class IdentityController {
     private final IdentityService identities;
     private final IdentityStore store;
     private final IdentityRateLimiter limits;
+    private final GoogleSignIn google;
     private final HttpSessionSecurityContextRepository contexts;
     private final HttpSessionCsrfTokenRepository csrfTokens;
 
-    IdentityController(IdentityService identities, IdentityStore store, IdentityRateLimiter limits,
+    IdentityController(IdentityService identities, IdentityStore store, IdentityRateLimiter limits, GoogleSignIn google,
                        HttpSessionSecurityContextRepository contexts, HttpSessionCsrfTokenRepository csrfTokens) {
         this.identities = identities;
         this.store = store;
         this.limits = limits;
+        this.google = google;
         this.contexts = contexts;
         this.csrfTokens = csrfTokens;
     }
@@ -163,6 +166,27 @@ class IdentityController {
         var result = identities.signIn(email, body.password(), oldSession == null ? null : oldSession.getId(),
                 device(request.getHeader("User-Agent")),
                 () -> oldSession == null ? request.getSession().getId() : request.changeSessionId());
+        return completeLogin(result, request, response);
+    }
+
+    @PostMapping(AUTH + "/google/challenge")
+    GoogleSignIn.Challenge googleChallenge(HttpServletRequest request) {
+        limits.check("google-challenge", request.getRemoteAddr(), null, 120, 0);
+        return google.challenge(request.getSession().getId());
+    }
+
+    @PostMapping(path = AUTH + "/google", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Profile googleLogin(@Valid @RequestBody GoogleLogin body, HttpServletRequest request, HttpServletResponse response) {
+        limits.check("google-login", request.getRemoteAddr(), null, 60, 0);
+        var session = request.getSession(false);
+        if (session == null) throw GoogleSignIn.rejected();
+        var verified = google.verify(body.credential(), session.getId());
+        var result = identities.signInWithGoogle(verified, session.getId(), device(request.getHeader("User-Agent")),
+                request::changeSessionId);
+        return completeLogin(result, request, response);
+    }
+
+    private Profile completeLogin(IdentityService.SignedIn result, HttpServletRequest request, HttpServletResponse response) {
         Account user = result.account();
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 new SessionIdentity(user.id(), user.authVersion(), user.email()), null,

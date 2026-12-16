@@ -1,6 +1,10 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
+import type { ReactNode } from 'react';
 import { initials } from './WorkspaceShell';
 import { Load, PageHeading, Paging } from './course-ui';
+import { percent, TrendChart } from './DashboardVisuals';
+import { formatIndiaDate, indiaDateTimeInput } from '../india-time';
+import { CirclePlay, Radio, ListChecks, SquareCheck } from 'lucide-react';
 
 type Staff = 'teacher' | 'admin';
 type Scope = Staff | 'student';
@@ -21,26 +25,30 @@ type Analysis = {
   teaching: { assigned: number; unassigned: number } | null;
 };
 type Slice = { label: string; count: number; tone: 'accent' | 'blush' | 'amber' | 'neutral' };
+const metricIcons = { 'Live lecture attendance': Radio, 'Recorded lesson completion': CirclePlay,
+  'Quiz submissions': SquareCheck, Assignments: ListChecks };
 
-function MetricChart({ title, slices, empty, ring = false, detail, href }: {
-  title: string; slices: Slice[]; empty: string; ring?: boolean; detail?: string; href: string;
+function MetricChart({ title, slices, empty, detail, href, markedOnly = false }: {
+  title: string; slices: Slice[]; empty: string; detail?: string; href: string; markedOnly?: boolean;
 }) {
   const id = useId();
-  const total = slices.reduce((sum, slice) => sum + slice.count, 0);
+  const Icon = metricIcons[title as keyof typeof metricIcons];
+  const visibleSlices = markedOnly ? slices.slice(0, 2) : slices;
+  const total = visibleSlices.reduce((sum, slice) => sum + slice.count, 0);
   let offset = 0;
-  const stops = total ? slices.map(({ tone, count }) => {
+  const stops = total ? visibleSlices.map(({ tone, count }) => {
     const start = offset / total * 100;
     offset += count;
     return `var(--analysis-${tone}) ${start}% ${offset / total * 100}%`;
   }).join(', ') : '';
   return <figure className="workspace-panel analysis-chart linked-panel" aria-labelledby={id}>
-    <figcaption id={id}><a className="stretched-course-link" href={href}>{title}</a></figcaption>
-    {total === 0 ? <p className="muted">{empty}</p> : <>
-      {ring
-        ? <div className="analysis-ring" aria-hidden="true" style={{ background: `conic-gradient(${stops})` }}>
-          <strong>{total.toLocaleString()}</strong>
-        </div>
-        : <div className="analysis-track" aria-hidden="true" style={{ background: `linear-gradient(to right, ${stops})` }} />}
+    <figcaption id={id}><a className="stretched-course-link" href={href}>{title}</a>
+      {Icon && <Icon aria-hidden="true" size={17} />}</figcaption>
+    {!total && <p className="muted">{empty}</p>}
+    {(total > 0 || slices.some(slice => slice.count > 0)) && <>
+      {total > 0 && <div className="analysis-ring" style={{ background: `conic-gradient(${stops})` }}>
+        <strong>{title === 'Course status' ? total.toLocaleString() : percent(slices[0].count, total)}</strong>
+      </div>}
       <dl className="analysis-legend">{slices.map(({ label, count, tone }) => <div key={label}>
         <dt><span data-tone={tone} aria-hidden="true" />{label}</dt><dd>{count.toLocaleString()}</dd>
       </div>)}</dl>
@@ -49,20 +57,21 @@ function MetricChart({ title, slices, empty, ring = false, detail, href }: {
   </figure>;
 }
 
-function InsightCharts({ data, scope, course }: { data: Analysis; scope: Staff; course?: string }) {
+function InsightCharts({ data, scope, course, lead }: { data: Analysis; scope: Staff; course?: string; lead?: ReactNode }) {
   const m = data.metrics;
   const courses = `/${scope}/courses`;
   const base = course ? `${courses}/${course}` : courses;
   const work = course ? `${base}/assessments` : courses;
-  return <div className="analysis-grid">
+  return <><div className={`analysis-grid${lead ? ' analysis-grid-with-trend' : ''}`}>
+    {lead}
     <MetricChart title="Live lecture attendance"
-      detail={m.present + m.absent > 0 ? `${Math.round(100 * m.present / (m.present + m.absent))}% of marked lectures attended` : undefined} href={course ? `${base}/live?view=attendance` : `/${scope}/attendance`} ring empty="No attendance marks recorded." slices={[
+      detail={m.present + m.absent > 0 ? `${Math.round(100 * m.present / (m.present + m.absent))}% of marked lectures attended` : undefined} href={course ? `${base}/live?view=attendance` : `/${scope}/attendance`} markedOnly empty="No attendance marks recorded." slices={[
       { label: 'Present', count: m.present, tone: 'accent' },
       { label: 'Absent', count: m.absent, tone: 'amber' },
       { label: 'Recorded as unmarked', count: m.unmarked, tone: 'neutral' },
     ]} />
     <MetricChart title="Recorded lesson completion"
-      detail={m.lessons > 0 ? `${Math.round(100 * m.completedLessons / m.lessons)}% of published videos completed` : undefined} href={base} ring empty="No published lessons for this roster." slices={[
+      detail={m.lessons > 0 ? `${Math.round(100 * m.completedLessons / m.lessons)}% of published videos completed` : undefined} href={base} empty="No published lessons for this roster." slices={[
       { label: 'Completed', count: m.completedLessons, tone: 'accent' },
       { label: 'Not completed', count: m.lessons - m.completedLessons, tone: 'blush' },
     ]} />
@@ -77,11 +86,12 @@ function InsightCharts({ data, scope, course }: { data: Analysis; scope: Staff; 
       { label: 'Submitted, results pending', count: m.submittedAssignments - m.releasedAssignments, tone: 'amber' },
       { label: 'Not submitted', count: m.assignments - m.submittedAssignments, tone: 'neutral' },
     ]} />
-    {data.teaching && <MetricChart title="Teacher coverage" href="/admin/teachers" ring empty="No active teacher accounts." slices={[
+  </div>
+    {data.teaching && <div className="analysis-coverage"><MetricChart title="Teacher coverage" href="/admin/teachers" empty="No active teacher accounts." slices={[
       { label: 'Active teachers with courses', count: data.teaching.assigned, tone: 'accent' },
       { label: 'Active teachers without courses', count: data.teaching.unassigned, tone: 'neutral' },
-    ]} />}
-  </div>;
+    ]} /></div>}
+  </>;
 }
 
 function CourseStudentCards({ people, scope }: { people: Contact[]; scope: Staff }) {
@@ -193,13 +203,13 @@ export function CoursePerson({ scope, id }: { scope: 'student' | 'teacher'; id: 
   </Load>;
 }
 
-export function DashboardAnalytics({ scope }: { scope: Staff }) {
+export function DashboardAnalytics({ scope, lead }: { scope: Staff; lead?: ReactNode }) {
   return <section className="dashboard-insights" aria-label="Learning analysis">
-    <header className="panel-heading">
+    <header className={lead ? 'visually-hidden' : 'panel-heading'}>
       <div><h2>Learning analysis</h2><p className="muted">Active enrollments in published courses</p></div>
-      {scope === 'admin' && <a href="/admin/teachers">Manage teachers</a>}
+      {scope === 'admin' && !lead && <a href="/admin/teachers">Manage teachers</a>}
     </header>
-    <Load<Analysis> endpoint={`/${scope}/analytics`} refreshMs={20_000}>{data => <InsightCharts data={data} scope={scope} />}</Load>
+    <Load<Analysis> endpoint={`/${scope}/analytics`} refreshMs={20_000}>{data => <InsightCharts data={data} scope={scope} lead={lead} />}</Load>
   </section>;
 }
 
@@ -227,6 +237,46 @@ export function CourseAnalytics({ scope, course }: { scope: Staff; course: strin
 }
 
 type Workload = { courseId: number; courseTitle: string; status: string; students: number };
+export type PlatformSummary = {
+  courses: { published: number; draft: number; archived: number };
+  teachers: { active: number; disabled: number; pending: number };
+  enrollments: number; recentEnrollments: { date: string; count: number }[]; topCourses: Workload[];
+};
+
+export function RecentEnrollmentTrend({ summary }: { summary?: PlatformSummary }) {
+  const [days, setDays] = useState('30');
+  const today = indiaDateTimeInput(new Date().toISOString())!.slice(0, 10);
+  const start = Date.parse(today) - (Number(days) - 1) * 86_400_000;
+  const active = summary?.recentEnrollments.filter(item => Date.parse(item.date) >= start) ?? [];
+  const enrollments = new Map(active.map(item => [item.date, item.count]));
+  let cumulative = (summary?.enrollments ?? 0) - active.reduce((sum, item) => sum + item.count, 0);
+  const points = [];
+  if (summary) {
+    for (let index = 0; index < Number(days); index++) {
+      const day = new Date(start + index * 86_400_000).toISOString().slice(0, 10);
+      cumulative += enrollments.get(day) ?? 0;
+      points.push({ label: formatIndiaDate(day), value: cumulative });
+    }
+  }
+  return <TrendChart title="Learning analysis" description="Active enrollments in published courses"
+      points={points} empty="Enrollment totals unavailable."
+      actions={<select aria-label="Enrollment period" value={days} onChange={event => setDays(event.target.value)}>
+        <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+      </select>} />;
+}
+
+export function DashboardEnrollmentBreakdown({ summary }: { summary: PlatformSummary }) {
+  return <>
+    <MetricChart title="Course status" href="/admin/courses" empty="No courses yet." slices={[
+      { label: 'Published', count: summary.courses.published, tone: 'accent' },
+      { label: 'Draft', count: summary.courses.draft, tone: 'amber' },
+      { label: 'Archived', count: summary.courses.archived, tone: 'neutral' },
+    ]} />
+    <section><h3>Enrollments by course (Top 5)</h3>
+      <EnrollmentBars courses={summary.topCourses} empty="No active enrollments to compare." />
+    </section>
+  </>;
+}
 
 export function AdminReports() {
   const path = '/admin/reports';

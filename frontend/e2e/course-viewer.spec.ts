@@ -29,7 +29,8 @@ test('student switches lessons in one video player without a download control', 
   }));
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(course);
+  await page.goto(`${course}#lesson-playlist-heading`);
+  await expect(page.getByRole('heading', { name: 'Course lessons' })).toBeFocused();
   const player = page.locator('video');
   await expect(player).toHaveCount(1);
   await expect(player).toHaveAttribute('controlslist', 'nodownload');

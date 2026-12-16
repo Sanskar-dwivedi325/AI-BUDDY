@@ -227,6 +227,25 @@ class IdentityService {
         var locked = store.lockById(account.id())
                 .filter(current -> current.status() == Status.ACTIVE && Objects.equals(current.passwordHash(), account.passwordHash()))
                 .orElseThrow(IdentityService::invalidLogin);
+        return startSession(locked, oldSession, device, newSession);
+    }
+
+    @Transactional
+    public SignedIn signInWithGoogle(GoogleSignIn.Verified verified, String oldSession, String device,
+                                     Supplier<String> newSession) {
+        Account account = store.lockByEmail(verified.email())
+                .filter(user -> user.status() == Status.ACTIVE && user.email().equalsIgnoreCase(verified.email()))
+                .orElseThrow(GoogleSignIn::rejected);
+        try {
+            if (!store.bindGoogleSubject(account.id(), verified.subject())) throw GoogleSignIn.rejected();
+        } catch (DuplicateKeyException linkedElsewhere) {
+            throw GoogleSignIn.rejected();
+        }
+        store.audit(account.id(), account.id(), "GOOGLE_SIGN_IN");
+        return startSession(account, oldSession, device, newSession);
+    }
+
+    private SignedIn startSession(Account locked, String oldSession, String device, Supplier<String> newSession) {
         String displaced = store.previousDevice(locked.id(), oldSession).orElse(null);
         store.assignLoginSession(locked.id(), newSession.get(), device);
         return new SignedIn(store.lockById(locked.id()).orElseThrow(), displaced);

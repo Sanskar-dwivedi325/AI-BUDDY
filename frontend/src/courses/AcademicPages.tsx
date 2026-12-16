@@ -6,10 +6,10 @@ import { ApiError, get, post, postForm } from '../identity/api';
 import { certificateCriteria, humanStatus, Load, PageHeading, Paging, Pill } from './course-ui';
 import { CertificateSignature, saveSignature, signatureImage } from './CertificateSignature';
 
-type Certificate = { id: string; courseTitle: string; issuedAt: string; revoked: boolean; replacesId?: string | null };
+export type Certificate = { id: string; courseTitle: string; issuedAt: string; revoked: boolean; replacesId?: string | null };
 type Result = { completed: number; total: number; required: number | null };
 type Status = 'NOT_ELIGIBLE' | 'ELIGIBLE' | 'ISSUED' | 'REVOKED';
-type Eligibility = Record<keyof typeof certificateCriteria, Result> & {
+export type Eligibility = Record<keyof typeof certificateCriteria, Result> & {
   certificateId?: string | null; meetsCriteria?: boolean;
   status: Status; policy: 'PERCENTAGE' | 'LEGACY' | 'UNCONFIGURED'; issuerName: string | null; issuedAt: string | null; issuanceMode: string | null;
 };
@@ -259,17 +259,17 @@ function CertificateRow({ item, endpoint, scope }: { item: Certificate; endpoint
   </li>;
 }
 
-function CertificateActions({ endpoint }: { endpoint: string }) {
+export function CertificateActions({ endpoint, compact = false }: { endpoint: string; compact?: boolean }) {
   const [download, setDownload] = useState<string>();
   const [preview, setPreview] = useState<Blob>();
   return <div className="certificate-preview">
     <div className="workspace-actions">
-      <AuthForm label="Request certificate download" onSubmit={async () => {
+      <AuthForm label={compact ? 'Download certificate' : 'Request certificate download'} onSubmit={async () => {
         setDownload((await get<{ url: string }>(endpoint)).url);
       }} />
       {preview ?
         <button type="button" onClick={() => setPreview(undefined)}>Close preview</button>
-      : <AuthForm label="Preview certificate" onSubmit={async () => {
+      : <AuthForm label={compact ? 'View' : 'Preview certificate'} onSubmit={async () => {
         const { url } = await get<{ url: string }>(endpoint);
         try {
           const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });

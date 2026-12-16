@@ -1,14 +1,20 @@
 import { formatIndiaTime, indiaTimeZone } from '../india-time';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { get } from '../identity/api';
 import type { Profile } from '../identity/api';
 import { CourseRows, humanStatus, Load, PageHeading, Pill } from './course-ui';
 import type { Course, Person } from './course-ui';
 import { initials } from './WorkspaceShell';
 import { CourseProgressCard, usePrepareCourseProgress, useProgressCache } from './ProgressCharts';
-import { DashboardAnalytics, DashboardContacts } from './AnalyticsPages';
+import { DashboardAnalytics, DashboardContacts, DashboardEnrollmentBreakdown, RecentEnrollmentTrend } from './AnalyticsPages';
 import { CourseCarousel, StudentCourseCarousel, useWorkspaceCourses } from './CourseCarousel';
 import { DashboardSlides, useCarouselRotation } from './DashboardSlides';
+import type { PlatformSummary } from './AnalyticsPages';
+import platformArtwork from '../assets/platform-analysis.png';
+import courseArtwork from '../assets/study-books.png';
+import { BookOpenCheck, CalendarDays, ChartColumn, GraduationCap, Layers, Mail, Settings, UserRound, UserRoundPlus, Users } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 type DailyActivity = { date: string; lessonsCompleted: number };
 type UpcomingLecture = { id: number; courseId: number; courseTitle: string; title: string;
@@ -86,9 +92,9 @@ function WeeklyActivity({ days }: { days: DailyActivity[] }) {
   </figure>;
 }
 
-function Metrics({ values }: { values: [string, string, number | string | null, string][] }) {
-  return <dl className="dashboard-metrics">{values.map(([icon, label, value, href]) => <div key={label} className="linked-panel">
-    <span aria-hidden="true">{icon}</span>
+function Metrics({ values }: { values: [LucideIcon, string, number | string | null, string][] }) {
+  return <dl className="dashboard-metrics">{values.map(([Icon, label, value, href]) => <div key={label} className="linked-panel">
+    <span aria-hidden="true"><Icon size={23} /></span>
     <div><dt><a className="stretched-course-link" href={href}>{label}</a></dt><dd>{value ?? <><span aria-hidden="true">—</span><span className="visually-hidden">Not available</span></>}</dd></div>
   </div>)}</dl>;
 }
@@ -105,7 +111,7 @@ export function DashboardPage({ profile }: { profile: Profile }) {
     : `/${profile.role.toLowerCase()}/dashboard`;
   return <Load<Dashboard> endpoint={endpoint} loading="Loading your dashboard…"
     refreshMs={profile.role === 'ADMIN' ? undefined : dashboardRefreshMs}>{data =>
-    profile.role === 'ADMIN' ? <AdminDashboard data={data} /> : <LearningDashboard data={data} profile={profile} />
+    profile.role === 'ADMIN' ? <AdminDashboard data={data} name={profile.name} /> : <LearningDashboard data={data} profile={profile} />
   }</Load>;
 }
 
@@ -125,18 +131,19 @@ function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profil
   const marked = progress ? progress.present + progress.absent : 0;
   const attendance = !progress ? null : marked ? `${Math.round(progress.present * 100 / marked)}%` : 'No marks';
   const metrics = <Metrics values={teacher
-    ? [['▤', 'Assigned courses', data.courses, myCourses], ['♙', 'Students', data.students, '/teacher/students'],
-      ['▦', 'Lectures today', data.lecturesToday, '/teacher/live']]
-    : [['▤', 'Enrolled courses', data.courses, myCourses], ['◇', 'Lessons completed', progress?.lessonsCompleted ?? null, myCourses],
-      ['▦', 'Attendance', attendance, '/student/attendance']]} />;
-  return <>
+    ? [[Layers, 'Assigned courses', data.courses, myCourses], [Users, 'Students', data.students, '/teacher/students'],
+      [CalendarDays, 'Lectures today', data.lecturesToday, '/teacher/live']]
+    : [[Layers, 'Enrolled courses', data.courses, myCourses], [BookOpenCheck, 'Lessons completed', progress?.lessonsCompleted ?? null, myCourses],
+      [ChartColumn, 'Attendance', attendance, '/student/attendance']]} />;
+  return <div className="role-dashboard">
     <PageHeading title={teacher ? 'Your teaching day' : `Welcome back, ${profile.name.split(/\s+/)[0]}`}
-      description={teacher ? `${profile.name} · Your courses and upcoming lectures` : 'A little progress, every day.'}>
+      eyebrow={teacher ? `Welcome back, ${profile.name.split(/\s+/)[0]}` : 'Student workspace'}
+      description={teacher ? 'Your assigned courses, students and live lectures.' : 'Pick up where you left off and see what’s coming up.'}>
       {teacher ? <a className="button-outline" href={myCourses}>Assigned courses</a>
         : <a className="button-outline" href="/student/explore">Browse courses</a>}
       {teacher && <a className="workspace-button" href="/teacher/support">Contact admin</a>}
     </PageHeading>
-    {teacher && metrics}
+    <div className="dashboard-summary"><img src={teacher ? platformArtwork : courseArtwork} alt="" />{metrics}</div>
     {teacher && <DashboardAnalytics scope="teacher" />}
     {!teacher && <div className="dashboard-progress">
       <DashboardSlides items={courses} label="course progress" rotation={rotation}>{course => <CourseProgressCard
@@ -146,7 +153,6 @@ function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profil
     <div className="dashboard-grid">
       <div className="dashboard-primary">
         <CourseCarousel courses={courses} role={teacher ? 'TEACHER' : 'STUDENT'} rotation={teacher ? undefined : rotation} />
-        {!teacher && metrics}
         <DashboardContacts scope={teacher ? 'teacher' : 'student'} />
         <section className="dashboard-courses">
           <header className="panel-heading"><h2>{teacher ? 'Assigned courses' : 'My courses'}</h2><a href={myCourses}>View all</a></header>
@@ -169,42 +175,66 @@ function LearningDashboard({ data, profile }: { data: Dashboard; profile: Profil
         </>}
       </div>
     </div>
-  </>;
+  </div>;
 }
 
-function AdminDashboard({ data }: { data: Dashboard }) {
-  return <>
-    <PageHeading title="Platform overview" description="Manage your people, courses and learning activity.">
-      <a className="workspace-button" href="/admin/teachers/register">Register teacher</a>
-      <a className="button-outline" href="/admin/teachers/assign-courses">Assign courses</a>
-      <a className="button-outline" href="/admin/support">Teacher support inbox</a>
-      <a className="button-outline" href="/admin/administrators">Manage administrators</a>
+function AdminDashboard({ data, name }: { data: Dashboard; name: string }) {
+  const [summary, setSummary] = useState<PlatformSummary>();
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      if (document.hidden) return;
+      try {
+        const result = await get<PlatformSummary>('/admin/dashboard/summary');
+        if (active && result?.courses && result?.teachers) setSummary(result);
+      } catch {
+        if (active) setSummary(undefined);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, dashboardRefreshMs);
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, []);
+  return <div className="role-dashboard admin-overview">
+    <PageHeading title="Platform overview" eyebrow={`Welcome back, ${name.split(/\s+/)[0]}`}
+      description="Manage your people, courses and learning activity across AI Buddy.">
+      <a className="workspace-button" href="/admin/teachers/register"><UserRoundPlus size={17} />Register teacher</a>
+      <a className="button-outline" href="/admin/teachers/assign-courses"><Layers size={17} />Assign courses</a>
+      <a className="button-outline" href="/admin/support"><Mail size={17} />Teacher support inbox</a>
+      <a className="button-outline" href="/admin/administrators"><Settings size={17} />Manage administrators</a>
     </PageHeading>
-    <DashboardAnalytics scope="admin" />
-    <DashboardContacts scope="admin" />
-    <Metrics values={ [['♙', 'Students', data.students, '/admin/students'], ['◇', 'Teachers', data.teachers, '/admin/teachers'],
-      ['▤', 'Courses', data.courses, '/admin/courses']] } />
+    <div className="dashboard-summary"><img src={platformArtwork} alt="" />
+      <Metrics values={ [[Users, 'Total students', data.students, '/admin/students'], [UserRound, 'Total teachers', data.teachers, '/admin/teachers'],
+        [Layers, 'Total courses', data.courses, '/admin/courses'], [GraduationCap, 'Total enrollments',
+          summary?.enrollments ?? null, '/admin/enrollments']] } />
+    </div>
+    <DashboardAnalytics scope="admin" lead={<RecentEnrollmentTrend summary={summary} />} />
     <div className="dashboard-grid admin-dashboard">
+      <DashboardContacts scope="admin" />
       <section className="workspace-panel flush">
         <header className="panel-heading blush"><h2>Teaching team</h2><a href="/admin/teachers">Manage teachers</a></header>
+        {summary && <div className="team-totals">
+          <span><Users size={25} /><strong>{summary.teachers.active + summary.teachers.disabled + summary.teachers.pending}</strong> Teachers</span>
+          <dl>{Object.entries(summary.teachers).map(([status, count]) => <div key={status}>
+            <dt data-status={status}>{status === 'pending' ? 'Pending activation' : humanStatus(status)}</dt>
+            <dd>{count}</dd></div>)}</dl>
+        </div>}
         {data.recentTeachers.length
-          ? <div className="table-scroll"><table className="workspace-table">
+          ? <details className="recent-teachers"><summary>Recent teachers</summary>
+          <div className="table-scroll"><table className="workspace-table">
             <thead><tr><th scope="col">Teacher</th><th scope="col">Courses</th><th scope="col">Status</th></tr></thead>
             <tbody>{data.recentTeachers.map((teacher) => <tr key={teacher.id}>
               <td><a className="table-person" href={`/admin/teachers/${teacher.id}`}><span className="avatar">{initials(teacher.name)}</span>{teacher.name}</a></td>
               <td>{teacher.courseCount}</td><td><Pill tone={teacher.status === 'ACTIVE' ? 'positive' : ''}>{teacher.status === 'PENDING' ? 'Invited' : humanStatus(teacher.status)}</Pill></td>
             </tr>)}</tbody>
-          </table></div> : <p className="panel-pad">No teachers invited yet.</p>}
+          </table></div></details> : <p className="panel-pad">No teachers invited yet.</p>}
       </section>
-      <Panel title="Platform status">
-        <ul className="status-list">
-          <li>Zoom <Pill>Not configured</Pill></li><li>Live updates <Pill>Not available</Pill></li>
-          <li>Recordings <Pill>Not available</Pill></li>
-        </ul>
-      </Panel>
       <section className="workspace-panel">
-        <header className="panel-heading"><h2>Courses</h2><a href="/admin/courses">View all</a></header>
-        <CourseRows courses={data.recentCourses} role="ADMIN" />
+        <header className="panel-heading"><h2>Course overview</h2><a href="/admin/courses">View all courses</a></header>
+        <div className="admin-course-overview">
+          {summary ? <DashboardEnrollmentBreakdown summary={summary} /> : <CourseRows courses={data.recentCourses} role="ADMIN" />}
+        </div>
       </section>
       <Panel title="Recent activity">
         {!data.activity.length ? <p>No course activity yet.</p> :
@@ -215,5 +245,5 @@ function AdminDashboard({ data }: { data: Dashboard }) {
           </li>)}</ul>}
       </Panel>
     </div>
-  </>;
+  </div>;
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { homeFor, post, profilePhotoUrl } from '../identity/api';
 import type { Profile, Role } from '../identity/api';
@@ -6,25 +6,29 @@ import logo from '../assets/ai-buddy-logo-transparent.png';
 import { NotificationBell } from './NotificationBell';
 import { MaintenanceNotice } from './MaintenancePages';
 import { ThemeToggle } from '../ThemeToggle';
+import { Award, BookOpen, CalendarDays, ChartColumn, CirclePlay, Clock3, GraduationCap, House, Layers,
+  Mail, MessagesSquare, MonitorPlay, ShieldCheck, UserRound, UserRoundCheck, UserRoundSearch } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
-type NavItem = [label: string, icon: string, href: string];
+type NavItem = [label: string, icon: LucideIcon, href: string];
 const items: Record<Role, NavItem[]> = {
   STUDENT: [
-    ['Overview', '⌂', '/student'], ['My courses', '◇', '/student/courses'], ['Live lectures', '◉', '/student/live'],
-    ['Attendance', '▦', '/student/attendance'], ['Certificates', '◇', '/student/certificates'], ['Messages', '✉', '/student/messages'],
-    ['Discussions', '☷', '/student/discussions'], ['Find a teacher', '♙', '/student/teachers'],
+    ['Overview', House, '/student'], ['My courses', Layers, '/student/courses'], ['Live lectures', CirclePlay, '/student/live'],
+    ['Attendance', CalendarDays, '/student/attendance'], ['Certificates', Award, '/student/certificates'], ['Messages', Mail, '/student/messages'],
+    ['Discussions', MessagesSquare, '/student/discussions'], ['Find a teacher', UserRoundSearch, '/student/teachers'],
   ],
   TEACHER: [
-    ['Overview', '⌂', '/teacher'], ['My courses', '◇', '/teacher/courses'], ['Video lessons', '▣', '/teacher/videos'],
-    ['Live lectures', '◉', '/teacher/live'], ['Attendance', '▦', '/teacher/attendance'],
-    ['Certificates', '◇', '/teacher/certificates'],
-    ['Messages', '✉', '/teacher/messages'], ['Discussions', '☷', '/teacher/discussions'], ['Find a student', '♙', '/teacher/students'],
+    ['Overview', House, '/teacher'], ['My courses', Layers, '/teacher/courses'], ['Video lessons', MonitorPlay, '/teacher/videos'],
+    ['Live lectures', CirclePlay, '/teacher/live'], ['Attendance', CalendarDays, '/teacher/attendance'],
+    ['Certificates', Award, '/teacher/certificates'],
+    ['Messages', Mail, '/teacher/messages'], ['Discussions', MessagesSquare, '/teacher/discussions'], ['Find a student', UserRoundSearch, '/teacher/students'],
   ],
   ADMIN: [
-    ['Overview', '⌂', '/admin'], ['Teachers', '♙', '/admin/teachers'], ['Students', '◇', '/admin/students'],
-    ['Courses', '▤', '/admin/courses'], ['Enrollments', '✓', '/admin/enrollments'], ['Attendance', '▦', '/admin/attendance'], ['Reports', '▥', '/admin/reports'],
-    ['Certificates', '◇', '/admin/certificates'],
-    ['Maintenance', '◷', '/admin/maintenance'], ['Administrators', '♙', '/admin/administrators'],
+    ['Overview', House, '/admin'], ['Teachers', UserRound, '/admin/teachers'], ['Students', GraduationCap, '/admin/students'],
+    ['Courses', BookOpen, '/admin/courses'], ['Enrollments', UserRoundCheck, '/admin/enrollments'],
+    ['Attendance', CalendarDays, '/admin/attendance'], ['Reports', ChartColumn, '/admin/reports'],
+    ['Certificates', Award, '/admin/certificates'], ['Maintenance', Clock3, '/admin/maintenance'],
+    ['Administrators', ShieldCheck, '/admin/administrators'],
   ],
 };
 
@@ -38,17 +42,29 @@ export function WorkspaceShell({ profile, path, children }: {
   const home = homeFor(profile.role);
   const searchPath = profile.role === 'STUDENT' ? '/student/explore' : `${home}/courses`;
   const personDirectory = profile.role === 'STUDENT' ? '/student/teachers' : '/teacher/students';
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
   return <div className="workspace">
     <a className="skip-link" href="#workspace-main">Skip to content</a>
     <aside className="workspace-sidebar">
       <a href={home} className="workspace-brand"><img src={logo} alt="AI Buddy" /></a>
       <p className="workspace-name">{profile.role.toLowerCase()} workspace</p>
       <nav aria-label={`${profile.role.toLowerCase()} workspace`}>
-        {items[profile.role].map(([label, icon, href]) => {
+        {items[profile.role].map(([label, Icon, href]) => {
           const active = href === path || (href !== home && path.startsWith(href + '/'))
             || (href === personDirectory && path.startsWith(home + '/people/'));
           return <a className="workspace-nav-item" href={href} aria-current={active ? 'page' : undefined} key={label}>
-            <span aria-hidden="true">{icon}</span>{label}
+            <Icon aria-hidden="true" size={20} strokeWidth={1.8} />{label}
           </a>;
         })}
       </nav>
@@ -58,8 +74,9 @@ export function WorkspaceShell({ profile, path, children }: {
         <form action={searchPath} role="search">
           <label className="workspace-search">
             <span aria-hidden="true" />
-            <input name="q" type="search" aria-label="Search courses" placeholder="Search courses" maxLength={160}
+            <input ref={search} name="q" type="search" aria-label="Search courses" placeholder="Search courses…" maxLength={160}
               defaultValue={new URLSearchParams(location.search).get('q') ?? ''} />
+            <kbd aria-hidden="true">Ctrl K</kbd>
           </label>
         </form>
         <ThemeToggle />

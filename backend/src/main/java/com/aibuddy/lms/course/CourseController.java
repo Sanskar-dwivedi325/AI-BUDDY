@@ -294,6 +294,11 @@ class CourseController {
         return courses.dashboard(Scope.ADMIN, admin.id(), ZoneOffset.UTC);
     }
 
+    @GetMapping("/admin/dashboard/summary")
+    PlatformSummary platformSummary() {
+        return courses.platformSummary();
+    }
+
     private static Long student(Authentication auth) {
         return auth != null && auth.getPrincipal() instanceof SessionIdentity identity
                 && auth.getAuthorities().stream().anyMatch(role -> role.getAuthority().equals("ROLE_STUDENT"))

@@ -6,6 +6,11 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
     <script>
+      if (location.pathname === '/login') {
+        const localLogin = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.search;
+        document.querySelector('meta[name="referrer"]').content =
+          localLogin ? 'no-referrer-when-downgrade' : 'strict-origin-when-cross-origin';
+      }
       const systemDark = matchMedia('(prefers-color-scheme: dark)').matches;
       let savedTheme;
       try { savedTheme = localStorage.getItem('ai-buddy-theme'); } catch { /* Storage is optional. */ }

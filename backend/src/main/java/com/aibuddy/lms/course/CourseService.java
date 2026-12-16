@@ -40,6 +40,11 @@ public class CourseService {
             (SELECT COUNT(*) FROM enrollments e JOIN users u ON u.id = e.student_id
               WHERE e.course_id = c.id AND e.revoked_at IS NULL AND u.status = 'ACTIVE')
             """;
+    private static final String COURSE_TEACHERS = """
+            (SELECT GROUP_CONCAT(u.full_name ORDER BY u.full_name SEPARATOR ', ')
+             FROM teacher_courses t JOIN users u ON u.id=t.teacher_id
+             WHERE t.course_id=c.id AND t.revoked_at IS NULL AND u.status='ACTIVE' AND u.role='TEACHER')
+            """;
     private static final String STUDENT_COURSE_COUNT = """
             (SELECT COUNT(*) FROM enrollments e
              JOIN courses c ON c.id=e.course_id AND c.status='PUBLISHED'
@@ -105,7 +110,8 @@ public class CourseService {
                 SELECT c.id,c.code,c.title,c.description,c.category,c.cover,c.status,c.enrollment_open,c.version,
                     c.criteria_configured,c.assignment_completion,c.quiz_completion,c.video_completion,c.live_attendance,
                     c.thumbnail IS NOT NULL AS custom_thumbnail,c.curriculum_pdf IS NOT NULL AS has_curriculum,
-                """ + count + " AS enrolled_count, " + enrolled
+                """ + (scope == Scope.STUDENT ? COURSE_TEACHERS : "NULL") + " AS teacher_names, "
+                + count + " AS enrolled_count, " + enrolled
                 + " AS enrolled FROM courses c WHERE c.deleted_at IS NULL AND " + rule + " " + suffix);
         if (scope == Scope.STUDENT || scope == Scope.TEACHER || (scope == Scope.PUBLIC && actor != null)) {
             spec.param("actor", actor);
@@ -121,7 +127,7 @@ public class CourseService {
                 row.getBoolean("criteria_configured") ? new Criteria(
                         row.getObject("assignment_completion", Integer.class), row.getObject("quiz_completion", Integer.class),
                         row.getObject("video_completion", Integer.class), row.getObject("live_attendance", Integer.class)) : null,
-                row.getBoolean("custom_thumbnail"), row.getBoolean("has_curriculum"));
+                row.getBoolean("custom_thumbnail"), row.getBoolean("has_curriculum"), row.getString("teacher_names"));
     }
 
     @Transactional
@@ -413,6 +419,32 @@ public class CourseService {
                             row.getTimestamp("occurred_at").toInstant())).list(), List.of(), null, null);
             case PUBLIC -> throw new IllegalArgumentException("No public dashboard.");
         };
+    }
+
+    @Transactional(readOnly = true)
+    public PlatformSummary platformSummary() {
+        var courseTotals = db.sql("""
+                SELECT COUNT(CASE WHEN status='PUBLISHED' THEN 1 END), COUNT(CASE WHEN status='DRAFT' THEN 1 END),
+                       COUNT(CASE WHEN status='ARCHIVED' THEN 1 END) FROM courses WHERE deleted_at IS NULL
+                """).query((row, index) -> new CourseTotals(row.getLong(1), row.getLong(2), row.getLong(3))).single();
+        var teachers = db.sql("""
+                SELECT COUNT(CASE WHEN status='ACTIVE' THEN 1 END), COUNT(CASE WHEN status='DISABLED' THEN 1 END),
+                       COUNT(CASE WHEN status='PENDING' THEN 1 END) FROM users WHERE role='TEACHER' AND deleted_at IS NULL
+                """).query((row, index) -> new TeamTotals(row.getLong(1), row.getLong(2), row.getLong(3))).single();
+        var active = """
+                FROM enrollments e JOIN courses c ON c.id=e.course_id AND c.status='PUBLISHED' AND c.deleted_at IS NULL
+                JOIN users u ON u.id=e.student_id AND u.status='ACTIVE' WHERE e.revoked_at IS NULL
+                """;
+        var firstDay = LocalDate.now(IndiaTime.ZONE).minusDays(89);
+        var recent = db.sql("SELECT DATE(TIMESTAMPADD(MINUTE,330,e.enrolled_at)) AS day_ist, COUNT(*) " + active
+                + " AND e.enrolled_at>=? GROUP BY day_ist ORDER BY day_ist")
+                .param(Timestamp.from(firstDay.atStartOfDay(IndiaTime.ZONE).toInstant()))
+                .query((row, index) -> new EnrollmentDay(row.getObject(1, LocalDate.class), row.getLong(2))).list();
+        var top = db.sql("SELECT c.id,c.title,c.status,COUNT(*) AS total " + active
+                + " GROUP BY c.id,c.title,c.status ORDER BY total DESC,c.id DESC LIMIT 5")
+                .query((row, index) -> new CourseInsights.Workload(row.getLong(1), row.getString(2),
+                        row.getString(3), row.getLong(4))).list();
+        return new PlatformSummary(courseTotals, teachers, count("SELECT COUNT(*) " + active), recent, top);
     }
 
     private long teacherLecturesToday(long teacher, ZoneId zone) {

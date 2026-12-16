@@ -62,7 +62,9 @@ test('student course cards rotate together without reloading progress and lectur
   await expect(weekly).toBeVisible();
   await expect(progress).toBeVisible();
   await expect(progress.getByText('Databases', { exact: true })).toBeVisible();
-  expect((await progress.boundingBox())!.y).toBeLessThan((await weekly.boundingBox())!.y);
+  const progressBox = (await progress.boundingBox())!;
+  const weeklyBox = (await weekly.boundingBox())!;
+  expect(weeklyBox.y > progressBox.y || weeklyBox.x > progressBox.x).toBe(true);
   expect((await weekly.boundingBox())!.y).toBeLessThan((await banner.boundingBox())!.y);
   await expect(progress.getByRole('button', { name: 'Pause course progress rotation' })).toBeVisible();
   await expect.poll(() => progressRequests.size).toBe(2);

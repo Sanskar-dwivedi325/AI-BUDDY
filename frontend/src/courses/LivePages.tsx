@@ -7,6 +7,8 @@ import type { Course } from './course-ui';
 import { LessonPlayer, uploadCourseVideo, VideoFileField, videoFile } from './LessonPages';
 import type { Lesson } from './LessonPages';
 import { useWorkspaceCourses } from './CourseCarousel';
+import { AttendanceOverview } from './AttendanceOverview';
+import type { AttendanceLecture } from './AttendanceOverview';
 
 type Lecture = { id: number; title: string; description?: string; beginsAt: string; durationMinutes: number;
   status: string; zoomConnected: boolean; joinConfigured: boolean };
@@ -19,9 +21,6 @@ type Preview = { id: number; version: number; state: string; rows: {
   row: number; identifier: string; previous: string | null; proposed: string | null; resolution: string; issue: string | null;
 }[] };
 type Scope = 'teacher' | 'student' | 'admin';
-type AttendanceLecture = Pick<Lecture, 'id' | 'title' | 'beginsAt' | 'durationMinutes' | 'status'> & {
-  courseId: number; courseTitle: string;
-};
 type TeachingSchedule = Omit<AttendanceLecture, 'durationMinutes'>;
 
 export function LiveCourses({ scope, attendance }: { scope: Scope; attendance: boolean }) {
@@ -30,12 +29,9 @@ export function LiveCourses({ scope, attendance }: { scope: Scope; attendance: b
     <TeacherSchedule />
   </>;
   return <>
-    <PageHeading title={attendance ? 'Attendance' : 'Live lectures'} description="Choose a course to continue." />
-    {attendance && <section className="lecture-attendance-section">
-      <h2>Recent lectures</h2>
-      <Load<AttendanceLecture[]> endpoint={`/${scope}/attendance/lectures`}>{items =>
-        <AttendanceLectureCards items={items} scope={scope} />}</Load>
-    </section>}
+    {!attendance && <PageHeading title="Live lectures" description="Choose a course to continue." />}
+    {attendance && <Load<AttendanceLecture[]> endpoint={`/${scope}/attendance/lectures`} refreshMs={30_000}>{items =>
+      <AttendanceOverview lectures={items} scope={scope} />}</Load>}
     <section aria-labelledby="lecture-courses-heading">
       <h2 id="lecture-courses-heading">Courses</h2>
       <Load<Course[]> endpoint={`/${scope}/courses`}>{(courses) => <CourseCards courses={courses}
@@ -45,6 +41,7 @@ export function LiveCourses({ scope, attendance }: { scope: Scope; attendance: b
 }
 
 function AttendanceLectureCards({ items, scope }: { items: AttendanceLecture[]; scope: Scope }) {
+  const [now] = useState(Date.now);
   if (!items.length) return <p className="workspace-panel">No lectures to show.</p>;
   return <div className="course-grid">{items.map(lecture =>
     <a className="workspace-panel attendance-lecture-card" key={lecture.id}
@@ -52,7 +49,8 @@ function AttendanceLectureCards({ items, scope }: { items: AttendanceLecture[]; 
       <strong>{lecture.title}</strong>
       {lecture.courseTitle && <span>{lecture.courseTitle}</span>}
       <span><time dateTime={lecture.beginsAt}>{formatIndiaTime(lecture.beginsAt)}</time> · {lecture.durationMinutes} min</span>
-      <span><Pill>{lecture.status.toLowerCase()}</Pill></span>
+      {(lecture.status !== 'SCHEDULED' || Date.parse(lecture.beginsAt) > now) &&
+        <span><Pill>{lecture.status.toLowerCase()}</Pill></span>}
       <span>View attendance →</span>
     </a>)}</div>;
 }

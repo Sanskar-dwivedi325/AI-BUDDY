@@ -59,6 +59,18 @@ for (const fixture of roles) {
         teaching: fixture.role === 'admin' ? { assigned: 5, unassigned: 2 } : null,
       } }));
     }
+    if (fixture.role === 'admin') {
+      const now = Date.now();
+      await page.route('**/api/v1/admin/dashboard/summary', route => route.fulfill({ json: {
+        enrollments: 72, teachers: { active: 12, disabled: 2, pending: 1 }, courses: { published: 3, draft: 1, archived: 1 },
+        recentEnrollments: [2, 3, 6, 8, 12, 15, 20, 26].map((days, index) => ({
+          date: new Date(now - days * 86_400_000).toISOString().slice(0, 10), count: (index % 4) + 2,
+        })),
+        topCourses: mockCourses.map((course, index) => ({
+          courseId: course.id, courseTitle: course.title, students: 24 - index * 5, status: 'PUBLISHED',
+        })),
+      } }));
+    }
     if (fixture.role === 'student') {
       await page.route(`**/api/v1/student/courses/${mockCourses[0].id}/progress`, route => route.fulfill({ json: {
         lessons: 7, completed: 4, quizzes: 4, quizzesSubmitted: 2, present: 5, absent: 1,
@@ -100,6 +112,10 @@ for (const fixture of roles) {
           .screenshot({ path: info.outputPath(`analysis-${width}x${height}.png`) });
       }
       await page.screenshot({ path: info.outputPath(`page-${fixture.page}-${width}x${height}.png`) });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect((await sidebar.boundingBox())!.y).toBe(0);
+      expect(await sidebar.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+      await page.evaluate(() => window.scrollTo(0, 0));
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole('heading', { name: fixture.title })).toBeVisible();

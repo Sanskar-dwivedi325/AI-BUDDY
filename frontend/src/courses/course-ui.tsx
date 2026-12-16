@@ -5,6 +5,9 @@ import type { Role } from '../identity/api';
 import learningArt from '../assets/course-ml-reference.png';
 import codeArt from '../assets/course-python-reference.png';
 import databaseArt from '../assets/course-db-reference.png';
+import pythonArt from '../assets/python-cover.png';
+import webArt from '../assets/web-cover.png';
+import analysisArt from '../assets/analytics-cover.png';
 
 export const certificateCriteria = {
   assignments: 'Assignment completion', quizzes: 'Quiz completion',
@@ -27,6 +30,7 @@ export type Course = {
   certificateCriteria?: Criteria | null;
   customThumbnail?: boolean;
   hasCurriculum?: boolean;
+  teacherNames?: string | null;
 };
 
 export type Person = { id: number; name: string; email: string | null; status: string; courseCount: number };
@@ -34,11 +38,14 @@ export type Person = { id: number; name: string; email: string | null; status: s
 const covers = { LEARNING: learningArt, CODE: codeArt, DATABASE: databaseArt };
 
 export function Cover({ course, className, role }: {
-  course: Pick<Course, 'cover'> & Partial<Pick<Course, 'id' | 'status' | 'customThumbnail'>>;
+  course: Pick<Course, 'cover'> & Partial<Pick<Course, 'id' | 'status' | 'customThumbnail' | 'title'>>;
   className?: string; role?: Role;
 }) {
   const scope = course.status === 'PUBLISHED' || !role ? '' : `/${role.toLowerCase()}`;
-  const image = course.customThumbnail ? `/api/v1${scope}/courses/${course.id}/thumbnail` : covers[course.cover];
+  const image = course.customThumbnail ? `/api/v1${scope}/courses/${course.id}/thumbnail`
+    : /\bpython\b/i.test(course.title ?? '') ? pythonArt
+      : course.cover === 'CODE' ? webArt
+        : /\b(data science|analytics|statistics)\b/i.test(course.title ?? '') ? analysisArt : covers[course.cover];
   return <img src={image} alt="" className={className} />;
 }
 
@@ -100,11 +107,12 @@ export function Load<T>({ endpoint, children, loading = 'Loading…', refreshMs,
   return result.data === undefined ? null : children(result.data);
 }
 
-export function PageHeading({ title, description, children }: {
-  title: string; description?: string; children?: ReactNode;
+export function PageHeading({ title, description, eyebrow, children }: {
+  title: string; description?: string; eyebrow?: string; children?: ReactNode;
 }) {
   return <header className="page-heading">
-    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+    <div>{eyebrow && <span className="page-eyebrow">{eyebrow}</span>}
+      <h1>{title}</h1>{description && <p>{description}</p>}</div>
     {children && <div className="workspace-actions">{children}</div>}
   </header>;
 }

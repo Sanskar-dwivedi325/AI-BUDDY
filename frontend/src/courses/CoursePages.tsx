@@ -18,6 +18,7 @@ import { TeacherSupport } from './TeacherSupport';
 import { PopularCourses } from './CourseCarousel';
 import { ThemeToggle } from '../ThemeToggle';
 import { IdentityLayout } from '../identity/IdentityPages';
+import { StudentCollection } from './StudentCollections';
 
 const params = new URLSearchParams(location.search);
 const search = (params.get('q') ?? '').slice(0, 160);
@@ -119,6 +120,9 @@ export function PublicCourses({ path }: { path: string }) {
 export function CourseRoute({ path, profile }: { path: string; profile: Profile }) {
   const { role } = profile;
   const base = `/${role.toLowerCase()}/courses`;
+  if (role === 'STUDENT' && (path === base || path === '/student/certificates')) {
+    return <StudentCollection kind={path === base ? 'courses' : 'certificates'} name={profile.name} />;
+  }
   if (path === '/student/teachers') return <CoursePeople scope="student" />;
   if (path === '/teacher/students') return <CoursePeople scope="teacher" />;
   const person = /^\/(student|teacher)\/people\/(\d+)$/.exec(path);

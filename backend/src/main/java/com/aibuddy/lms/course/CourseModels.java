@@ -27,7 +27,7 @@ final class CourseModels {
     record Course(long id, String code, String title, String description, String category,
                   Cover cover, State status, boolean enrollmentOpen, long version,
                   Long enrolledCount, boolean enrolled, Criteria certificateCriteria, boolean customThumbnail,
-                  boolean hasCurriculum) {}
+                  boolean hasCurriculum, String teacherNames) {}
 
     record Input(@NotBlank @Pattern(regexp = "[A-Za-z0-9][A-Za-z0-9_-]{1,23}") String code,
                  @NotBlank @Size(max = 160) String title,
@@ -43,6 +43,11 @@ final class CourseModels {
     record Activity(String action, String courseTitle, Instant occurredAt) {}
     record UpcomingLecture(long id, long courseId, String courseTitle, String title, Instant beginsAt, int durationMinutes) {}
     record DailyActivity(LocalDate date, long lessonsCompleted) {}
+    record EnrollmentDay(LocalDate date, long count) {}
+    record CourseTotals(long published, long draft, long archived) {}
+    record TeamTotals(long active, long disabled, long pending) {}
+    record PlatformSummary(CourseTotals courses, TeamTotals teachers, long enrollments,
+                           List<EnrollmentDay> recentEnrollments, List<CourseInsights.Workload> topCourses) {}
     record StudentMetrics(long lessonsCompleted, long present, long absent, List<DailyActivity> weeklyActivity) {}
     record Dashboard(long courses, Long students, Long teachers, java.util.List<Course> recentCourses,
                      java.util.List<Person> recentTeachers, java.util.List<Activity> activity,

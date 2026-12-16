@@ -56,5 +56,6 @@ ai-buddy:
   notifications:
     email-enabled: ${AI_BUDDY_NOTIFICATION_EMAIL_ENABLED:true}
   identity:
+    google-client-id: ${AI_BUDDY_GOOGLE_CLIENT_ID:}
     web-origin: ${AI_BUDDY_WEB_ORIGIN:}
     from: ${AI_BUDDY_MAIL_FROM:}

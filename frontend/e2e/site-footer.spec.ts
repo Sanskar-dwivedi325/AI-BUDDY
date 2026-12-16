@@ -32,9 +32,7 @@ test('policy and support links work from public, information and workspace pages
   }
 
   await page.goto('/certificates/verify');
-  await expect(page.getByRole('heading', { name: 'Verify a certificate' })).toBeVisible();
-  await expect(page.locator('.certificate-art')).toHaveJSProperty('complete', true);
-  expect(await page.locator('.certificate-art').evaluate((img: HTMLImageElement) => img.naturalWidth))
-    .toBeGreaterThan(0);
+  await expect(page.getByRole('heading', { name: 'Certificate verification' })).toBeVisible();
+  await expect(page.getByText('Open the QR code printed on your certificate.')).toBeVisible();
   await page.screenshot({ path: info.outputPath('certificate-verification-narrow.png'), fullPage: true });
 });

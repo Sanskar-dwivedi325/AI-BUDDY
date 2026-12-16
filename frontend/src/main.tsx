@@ -7,8 +7,10 @@ import { PublicCourses } from './courses/CoursePages';
 import { PublicCertificate } from './courses/AcademicPages';
 import { PublicMaintenanceNotice } from './courses/MaintenancePages';
 import { SiteFooter } from './SiteFooter';
+import '@fontsource-variable/inter';
 import './style.css';
 import './courses/workspace.css';
+import './courses/crimson-studio.css';
 
 type Status = 'idle' | 'checking' | 'ready' | 'unavailable';
 

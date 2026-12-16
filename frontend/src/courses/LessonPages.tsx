@@ -69,8 +69,13 @@ function CoursePlaylist({ course, path, after, initialLessons }: {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const video = useRef<HTMLVideoElement>(null);
+  const playlistHeading = useRef<HTMLHeadingElement>(null);
   const request = useRef(0);
   const active = lessons.find((lesson) => lesson.id === activeId);
+
+  useEffect(() => {
+    if (location.hash === '#lesson-playlist-heading') playlistHeading.current?.focus();
+  }, []);
 
   async function save(lesson: Lesson, completed: boolean, seconds: number) {
     try {
@@ -172,7 +177,7 @@ function CoursePlaylist({ course, path, after, initialLessons }: {
       </section>
     </div>
     <section className="workspace-panel lesson-playlist" aria-labelledby="lesson-playlist-heading">
-      <h2 id="lesson-playlist-heading">Course lessons</h2>
+      <h2 id="lesson-playlist-heading" ref={playlistHeading} tabIndex={-1}>Course lessons</h2>
       {lessons.length > 0 && <ol>{lessons.map((lesson, index) => <li key={lesson.id}>
         <button type="button" className="lesson-choice" aria-current={activeId === lesson.id ? 'true' : undefined}
           onClick={() => void select(lesson)}>
